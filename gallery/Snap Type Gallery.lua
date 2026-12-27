@@ -167,11 +167,13 @@ if old then old:Show() old:Raise() return end
 
 local COLS, TW, TH = 4, 176, 99
 local MOST = 1 -- the most texts in one style
+local ABOUT = 70 -- room for four lines: a wrapping label does not ask for its own height here
 for _, s in ipairs(DATA.styles) do MOST = math.max(MOST, #s.texts) end
 local CSS = [[QWidget { background: #1c1c1f; color: #eee; font-size: 13px; }
 QPushButton { background: #2c2c31; border: 1px solid #3a3a40; border-radius: 5px; padding: 6px 12px; }
 QPushButton:hover { border-color: #8a8a92; }
 QPushButton:checked { background: #eee; color: #111; }
+QPushButton:disabled { background: #1c1c1f; color: #66666e; border-color: #2c2c31; }
 QTextEdit { background: #111113; border: 1px solid #3a3a40; border-radius: 5px; font-size: 14px; }]]
 local CARD = "QPushButton { background: #111113; border: 2px solid transparent; padding: 0px; border-radius: 6px; } QPushButton:hover { border-color: #77777f; } QPushButton:checked { border-color: #ffd21a; }"
 
@@ -208,14 +210,14 @@ for n = 1, MOST do
 end
 words[#words + 1] = ui:VGap(0, 0.01)
 
-local win = disp:AddWindow({ ID = "SnapTypeGallery", WindowTitle = "Snap Type", Geometry = { 200, 120, 1230, 760 }, StyleSheet = CSS }, ui:VGroup { Spacing = 12,
+local win = disp:AddWindow({ ID = "SnapTypeGallery", WindowTitle = "Snap Type", Geometry = { 200, 60, 1230, 850 }, StyleSheet = CSS }, ui:VGroup { Spacing = 12,
 	ui:HGroup(tabs),
 	ui:HGroup { Weight = 1, Spacing = 18,
 		ui:Stack(pages),
 		ui:VGroup { Weight = 0, Spacing = 8, MinimumSize = { 412, 10 }, MaximumSize = { 412, 4000 },
 			ui:Button { ID = "Preview", Weight = 0, Flat = true, StyleSheet = "border: none; background: #111113; padding: 0px;", IconSize = { 384, 216 }, MinimumSize = { 384, 216 }, MaximumSize = { 384, 216 } },
 			ui:Label { ID = "Name", Weight = 0, StyleSheet = "font-size: 20px;" },
-			ui:Label { ID = "About", Weight = 0, WordWrap = true },
+			ui:Label { ID = "About", Weight = 0, WordWrap = true, Alignment = { AlignTop = true, AlignLeft = true }, MinimumSize = { 412, ABOUT }, MaximumSize = { 412, ABOUT } },
 			ui:VGroup(words),
 			ui:Label { Text = "Leave a box empty to keep its example. Stars mark the *key word*.", Weight = 0, StyleSheet = "color: #a5a5ad;" },
 			ui:Button { ID = "Add", Text = "Add at the playhead", Weight = 0, StyleSheet = "QPushButton { background: #ffd21a; color: #111; font-weight: bold; padding: 10px; border: none; border-radius: 5px; } QPushButton:hover { background: #ffe064; }" },
