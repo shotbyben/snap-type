@@ -48,7 +48,7 @@ def styles(A):
         layer('Title', 'The Quiet Harbour', 'Instrument Serif', 'Italic', BONE, .098, rise, ShOp=.6, ShSoft=.6, ShDist=.02, KeepIn=1, By=1, Delay=.7, LetterSpace=-.02),
         mono('Chapter', 'CHAPTER THREE', Pin=1, Align=0, Delay=1), mono('Place and time', 'NORTH COAST\nWINTER 1987', Pin=8, Align=2, Delay=1.1),
         ], 'photo:1005', 50, N),
-    'Black Out': S('A typed page where thick black bars hide words, with a red stamp and a barcode. Ends on a hard cut so the hidden words stay hidden. For investigations, leaks and true crime.', [
+    'Black Out': S('A typed page where thick black bars hide words, with a red stamp and a barcode. Fades out as one picture, so the hidden words stay hidden. For investigations, leaks and true crime.', [
         sheet('File number', 'FILE 0417-B\nPAGE 3 OF 19', INK, 'e9e0cb', Pin=1, Align=0, StripTex=.2),
         layer('Statement', 'On the\nnight of\n*March 9* the\n*Marigold*\nleft with\n*no lights*', 'Special Elite', 'Regular', INK, .06, out, rgb('Acc', INK), rgb('Paper', '0c0b0a'), rgb('PaperB', '0c0b0a'), InAnim=A['Typed Out'], InTime=.8, Strip=4, StripShape=5, StripDelay=.6, StripTime=.25, StripTilt=.2, StripTex=0, StripPad=.02, Align=3, LineSpace=1.08, KeepIn=1, Cursor=0, Wear=.15, Look=2),
         layer('Stamp', 'NOT RELEASED', 'League Gothic', 'Regular', 'd8321c', .078, out, InAnim=A['Stamp'], By=3, InTime=.3, Delay=1.2, Frame=1, FrameW=.35, Angle=-9, OffX=.075, OffY=-.2, Wear=.4, LetterSpace=.02),
