@@ -1,0 +1,2282 @@
+--[[
+Snap Type: animated text for DaVinci Resolve (Fusion Fuse).
+
+Every letter is drawn on its own, so 42 In and Out animations can move letters,
+words or lines separately. Stroke, gradient, light sweep, glow, shadow, wiggle,
+curve and rough edges are in the same tool.
+
+On the Edit page use Effects > Titles > Ben Mazur > Snap Type.
+Source and build script: ~/work/snap-type
+]]
+
+FuRegisterClass("SnapType", CT_SourceTool, {
+	REGS_Name = "Snap Type",
+	REGS_Category = "Fuses\\Snap",
+	REGS_OpIconString = "STy",
+	REGS_OpDescription = "Animated text, letter by letter",
+	REG_NoObjMatCtrls = true,
+	REG_NoMotionBlurCtrls = false,
+	REG_Source_GlobalCtrls = true,
+	REG_Source_SizeCtrls = true,
+	REG_Source_AspectCtrls = true,
+	REG_Source_DepthCtrls = true,
+	REG_TimeVariant = true,
+	REG_Version = 100,
+})
+
+------------------------------------------------------------------------------
+-- small maths
+------------------------------------------------------------------------------
+local sin, cos, pi, abs, floor, min, max, exp = math.sin, math.cos, math.pi, math.abs, math.floor, math.min, math.max, math.exp
+local ceil = math.ceil
+
+local function clamp(x, a, b) if x < a then return a elseif x > b then return b end return x end
+local function smooth(x) x = clamp(x, 0, 1) return x * x * (3 - 2 * x) end
+local function outCubic(x) x = 1 - x return 1 - x * x * x end
+local function outExpo(x) if x >= 1 then return 1 end return (1 - 2 ^ (-9 * x)) / (1 - 2 ^ -9) end
+local function outBack(x, k) k = k or 1.9 x = x - 1 return 1 + (k + 1) * x * x * x + k * x * x end
+local function outElastic(x) if x <= 0 then return 0 elseif x >= 1 then return 1 end return 1 - 2 ^ (-9 * x) * cos(x * 3.1 * 2 * pi / 1.25) end
+local function outBounce(x)
+	if x < 1 / 2.75 then return 7.5625 * x * x
+	elseif x < 2 / 2.75 then x = x - 1.5 / 2.75 return 7.5625 * x * x + 0.75
+	elseif x < 2.5 / 2.75 then x = x - 2.25 / 2.75 return 7.5625 * x * x + 0.9375 end
+	x = x - 2.625 / 2.75
+	return 7.5625 * x * x + 0.984375
+end
+-- repeatable random number 0..1
+local function hash(a, b, c)
+	local v = sin(a * 127.1 + (b or 0) * 311.7 + (c or 0) * 74.7) * 43758.5453
+	return v - floor(v)
+end
+-- smooth random -1..1 over time
+local function wobble(t, a, b)
+	local i = floor(t)
+	local f = smooth(t - i)
+	return (hash(i, a, b) * (1 - f) + hash(i + 1, a, b) * f) * 2 - 1
+end
+
+-- 4x4 matrices as flat tables, row vectors (point * matrix), the layout Fusion uses
+local function mul(a, b)
+	local r = {}
+	for i = 0, 3 do
+		for j = 1, 4 do
+			r[i * 4 + j] = a[i * 4 + 1] * b[j] + a[i * 4 + 2] * b[4 + j] + a[i * 4 + 3] * b[8 + j] + a[i * 4 + 4] * b[12 + j]
+		end
+	end
+	return r
+end
+local function mMove(x, y) return { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, 0, 1 } end
+local function mScale(x, y) return { x, 0, 0, 0, 0, y, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } end
+local function mRotZ(d) local a = d * pi / 180 local c, s = cos(a), sin(a) return { c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } end
+local function mRotX(d) local a = d * pi / 180 local c, s = cos(a), sin(a) return { 1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1 } end
+local function mRotY(d) local a = d * pi / 180 local c, s = cos(a), sin(a) return { c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1 } end
+local function mSkew(k) return { 1, 0, 0, 0, k, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } end
+local function mPersp(p) return { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, p, 0, 0, 0, 1 } end
+
+------------------------------------------------------------------------------
+-- animations
+-- s = state of one unit (letter, word or line). At v = 1 it must sit still.
+-- v = progress 0..1 of this unit, u = facts about the unit.
+-- The Out animation runs the same function backwards.
+------------------------------------------------------------------------------
+local ANIMS = {
+	"None", "Fade", "Slide", "Typewriter", "3D Rotate", "Scale", "Ink Bleed", "Flicker", "Hacked", "Blur",
+	"Grow Rotate", "Tracking", "Skew", "Bounce", "Wave", "Elastic", "Swing", "Fold", "Spin", "Squeeze",
+	"Jitter", "Converge", "Smear", "Snap", "Roll", "Outline", "Wipe", "Ghost", "Cascade", "Fly In",
+	"Orbit", "Scatter", "Dissolve", "Ripple", "Glitch", "Zoom Blur", "Baseline", "Zigzag", "Squash", "Blinds",
+	"Unstack", "Push", "Stamp",
+}
+
+local A = {}
+
+A["Fade"] = function(s, v) s.a = s.a * smooth(v) end
+
+A["Slide"] = function(s, v, u)
+	local q = 1 - outExpo(v)
+	s.dx = s.dx + u.dx * u.dist * 1.1 * q
+	s.dy = s.dy + u.dy * u.dist * 1.1 * q
+	s.a = s.a * clamp(v * 3, 0, 1)
+end
+
+A["Typewriter"] = function(s, v) if v <= 0 then s.a = 0 end end
+
+A["3D Rotate"] = function(s, v, u)
+	local q = 1 - outBack(v, 1.3)
+	if u.dy ~= 0 then s.rx = s.rx - 95 * u.dy * q else s.ry = s.ry + 95 * u.dx * q end
+	s.a = s.a * clamp(v * 4, 0, 1)
+end
+
+A["Scale"] = function(s, v)
+	local k = max(0, outBack(v))
+	s.sx, s.sy = s.sx * k, s.sy * k
+	s.a = s.a * clamp(v * 5, 0, 1)
+end
+
+A["Ink Bleed"] = function(s, v, u)
+	local q = 1 - v
+	s.ink = max(s.ink, q)
+	s.blur = s.blur + 0.10 * u.em * q
+	s.a = s.a * clamp(v * 6, 0, 1)
+end
+
+A["Flicker"] = function(s, v, u)
+	local r = u.step(1)
+	if r > 0.25 + v * 0.8 then s.a = s.a * (u.step(2) > 0.6 and 0.25 or 0) end
+end
+
+A["Hacked"] = function(s, v, u)
+	if v < 0.85 then s.scramble = floor(u.t * 18) + 1 end
+	s.a = s.a * clamp(v * 8, 0, 1)
+end
+
+A["Blur"] = function(s, v, u)
+	local q = 1 - outCubic(v)
+	s.blur = s.blur + 0.28 * u.em * u.amount * q
+	s.a = s.a * smooth(v * 1.3)
+end
+
+A["Grow Rotate"] = function(s, v, u)
+	local k = max(0, outBack(v, 1.4))
+	s.sx, s.sy = s.sx * k, s.sy * k
+	s.rz = s.rz + 80 * (1 - outBack(v, 1.4)) * (u.dx > 0 and -1 or 1)
+	s.a = s.a * clamp(v * 5, 0, 1)
+end
+
+A["Tracking"] = function(s, v, u)
+	s.dx = s.dx + u.rx * 0.9 * u.amount * (1 - outExpo(u.vg))
+	s.a = s.a * smooth(v)
+end
+
+A["Skew"] = function(s, v, u)
+	local q = 1 - outBack(v, 1.6)
+	local d = u.dx ~= 0 and u.dx or 1
+	s.skew = s.skew - 0.9 * d * q
+	s.dx = s.dx + d * u.dist * 0.7 * q
+	s.a = s.a * clamp(v * 3, 0, 1)
+end
+
+A["Bounce"] = function(s, v, u)
+	local q = 1 - outBounce(v)
+	s.dx = s.dx + u.dx * u.dist * 1.4 * q
+	s.dy = s.dy + u.dy * u.dist * 1.4 * q
+	s.a = s.a * clamp(v * 5, 0, 1)
+end
+
+A["Wave"] = function(s, v, u)
+	local q = (1 - v) * (1 - v)
+	s.dy = s.dy + sin(v * pi * 3.5) * 0.75 * u.dist * q * (u.dy > 0 and 1 or -1)
+	s.rz = s.rz + cos(v * pi * 3.5) * 14 * q
+	s.a = s.a * clamp(v * 4, 0, 1)
+end
+
+A["Elastic"] = function(s, v)
+	local e = outElastic(v)
+	s.sx = s.sx * max(0, e)
+	s.sy = s.sy * max(0, 2 * outCubic(v) - e)
+	s.a = s.a * clamp(v * 6, 0, 1)
+end
+
+A["Swing"] = function(s, v, u)
+	s.pvy = 1
+	s.rz = s.rz + 75 * cos(v * pi * 3.5) * exp(-4.2 * v) * (1 - v) * (u.dx > 0 and -1 or 1)
+	s.a = s.a * clamp(v * 4, 0, 1)
+end
+
+A["Fold"] = function(s, v, u)
+	-- hinged on one edge, like a paper flap
+	local q = 1 - outCubic(v)
+	if u.dx ~= 0 then
+		s.pvx = u.dx
+		s.ry = s.ry + 100 * u.dx * q
+	else
+		s.pvy = u.dy
+		s.rx = s.rx - 100 * u.dy * q
+	end
+	s.a = s.a * clamp(v * 6, 0, 1)
+end
+
+A["Spin"] = function(s, v, u)
+	local e = outExpo(v)
+	local k = 0.2 + 0.8 * e
+	s.sx, s.sy = s.sx * k, s.sy * k
+	s.rz = s.rz + 360 * (1 - e) * (u.dx > 0 and -1 or 1)
+	s.a = s.a * clamp(v * 4, 0, 1)
+end
+
+A["Squeeze"] = function(s, v)
+	local e = outBack(v, 2.4)
+	s.sx = s.sx * max(0.001, e)
+	s.sy = s.sy * (1 + 0.7 * (1 - outCubic(v)))
+	s.a = s.a * clamp(v * 5, 0, 1)
+end
+
+A["Jitter"] = function(s, v, u)
+	local q = 1 - v
+	s.dx = s.dx + (u.step(1) - 0.5) * 0.9 * u.dist * q
+	s.dy = s.dy + (u.step(2) - 0.5) * 0.9 * u.dist * q
+	s.rz = s.rz + (u.step(3) - 0.5) * 50 * q
+	s.a = s.a * clamp(v * 6, 0, 1)
+end
+
+A["Converge"] = function(s, v, u)
+	local q = 1 - outExpo(v)
+	local side = u.rx < 0 and -1 or 1
+	if u.dx ~= 0 or u.n > 1 then s.dx = s.dx + side * (2.2 * u.dist + abs(u.rx) * 0.5) * q
+	else s.dy = s.dy + u.dy * 2 * u.dist * q end
+	s.blur = s.blur + 0.05 * u.em * q
+	s.a = s.a * clamp(v * 2.5, 0, 1)
+end
+
+A["Smear"] = function(s, v, u)
+	local q = 1 - outExpo(v)
+	if u.dx ~= 0 then
+		s.sx = s.sx * (1 + 2.2 * q) s.bx = s.bx + 0.5 * u.em * q
+	else
+		s.sy = s.sy * (1 + 2.2 * q) s.by = s.by + 0.5 * u.em * q
+	end
+	s.dx = s.dx + u.dx * u.dist * 1.8 * q
+	s.dy = s.dy + u.dy * u.dist * 1.8 * q
+	s.a = s.a * clamp(v * 3, 0, 1)
+end
+
+A["Snap"] = function(s, v, u)
+	-- lands in the first third, overshoots, then sits still
+	local w = clamp(v * 2.2, 0, 1)
+	local q = 1 - outBack(w, 3.2)
+	local k = 1 + 0.55 * q
+	s.sx, s.sy = s.sx * k, s.sy * k
+	s.dx = s.dx + u.dx * u.dist * 0.5 * q
+	s.dy = s.dy + u.dy * u.dist * 0.5 * q
+	s.rz = s.rz + 10 * q * (u.i % 2 == 0 and 1 or -1)
+	s.a = s.a * clamp(v * 10, 0, 1)
+end
+
+A["Roll"] = function(s, v, u)
+	-- slides out from behind an invisible edge
+	local q = 1 - outExpo(v)
+	s.dx = s.dx + u.dx * (u.x1 - u.x0 + 0.1 * u.em) * q
+	s.dy = s.dy + u.dy * (u.y1 - u.y0 + 0.1 * u.em) * q
+	s.cell = true
+end
+
+A["Outline"] = function(s, v)
+	s.line = max(s.line, 1 - smooth((v - 0.65) / 0.35))
+	s.fill = s.fill * smooth((v - 0.5) / 0.5)
+	s.a = s.a * smooth(v * 2.5)
+end
+
+A["Wipe"] = function(s, v, u)
+	local e = outCubic(v)
+	if u.dx < 0 then s.clip = { u.x0, u.y0, u.x0 + (u.x1 - u.x0) * e, u.y1 }
+	elseif u.dx > 0 then s.clip = { u.x1 - (u.x1 - u.x0) * e, u.y0, u.x1, u.y1 }
+	elseif u.dy > 0 then s.clip = { u.x0, u.y1 - (u.y1 - u.y0) * e, u.x1, u.y1 }
+	else s.clip = { u.x0, u.y0, u.x1, u.y0 + (u.y1 - u.y0) * e } end
+end
+
+A["Ghost"] = function(s, v, u)
+	-- pale copies trail behind and catch up
+	local q = 1 - outCubic(v)
+	s.dx = s.dx + u.dx * u.dist * 0.9 * q
+	s.dy = s.dy + u.dy * u.dist * 0.9 * q
+	s.a = s.a * smooth(v * 2)
+	s.echo = s.echo or {}
+	for k = 1, 4 do
+		s.echo[#s.echo + 1] = { dx = u.dx * u.dist * 0.42 * k * q, dy = u.dy * u.dist * 0.42 * k * q, s = 1, a = 0.5 * (1 - k / 5) * clamp(q * 5, 0, 1) }
+	end
+end
+
+A["Cascade"] = function(s, v, u)
+	local q = 1 - outBack(v, 1.2)
+	s.dx = s.dx + u.dx * u.dist * 1.7 * q
+	s.dy = s.dy + u.dy * u.dist * 1.7 * q
+	s.rz = s.rz + 38 * q
+	s.a = s.a * clamp(v * 2.5, 0, 1)
+end
+
+A["Fly In"] = function(s, v, u)
+	-- comes past the camera
+	local q = 1 - outExpo(v)
+	local k = 1 + 3.2 * u.amount * q
+	s.sx, s.sy = s.sx * k, s.sy * k
+	s.dx = s.dx + u.dx * u.dist * 2.4 * q
+	s.dy = s.dy + u.dy * u.dist * 2.4 * q
+	s.blur = s.blur + 0.10 * u.em * q
+	s.a = s.a * smooth(v * 2.2)
+end
+
+A["Orbit"] = function(s, v, u)
+	local q = 1 - outCubic(v)
+	local a = q * pi * 1.15
+	local x, y = u.rx, u.ry + 1.7 * u.dist * q
+	local nx, ny = x * cos(a) - y * sin(a), x * sin(a) + y * cos(a)
+	s.dx = s.dx + nx - u.rx
+	s.dy = s.dy + ny - u.ry
+	s.sx, s.sy = s.sx * (1 - 0.6 * q), s.sy * (1 - 0.6 * q)
+	s.a = s.a * clamp(v * 3, 0, 1)
+end
+
+A["Scatter"] = function(s, v, u)
+	local q = 1 - outExpo(v)
+	local ang, r = u.rnd(1) * 2 * pi, (1.6 + 2.2 * u.rnd(2)) * u.dist
+	s.dx = s.dx + cos(ang) * r * q
+	s.dy = s.dy + sin(ang) * r * q
+	s.rz = s.rz + (u.rnd(3) - 0.5) * 300 * q
+	s.a = s.a * clamp(v * 3, 0, 1)
+end
+
+A["Dissolve"] = function(s, v) s.dis = max(s.dis, 1 - v) end
+
+A["Ripple"] = function(s, v, u)
+	-- a ring that runs out from the middle of the text
+	local q = (1 - v) * (1 - v)
+	local k = 1 + 0.55 * sin(v * pi * 3) * q
+	s.sx, s.sy = s.sx * k, s.sy * k
+	s.dy = s.dy + sin(v * pi * 3) * 0.55 * u.dist * q
+	s.a = s.a * clamp(v * 5, 0, 1)
+end
+
+A["Glitch"] = function(s, v, u)
+	s.glitch = max(s.glitch, 1 - u.vg)
+	if u.step(1) < 0.35 * (1 - v) then s.a = 0 end
+	s.dx = s.dx + (u.step(2) > 0.7 and (u.step(3) - 0.5) or 0) * 0.8 * u.dist * (1 - v)
+end
+
+A["Zoom Blur"] = function(s, v, u)
+	-- copies at growing sizes around the middle of the text
+	local q = 1 - outExpo(v)
+	local k = 1 + 1.1 * u.amount * q
+	s.zoom = s.zoom * k
+	local N = 7
+	if q > 0.01 then
+		s.echo = s.echo or {}
+		for j = 1, N do s.echo[#s.echo + 1] = { dx = 0, dy = 0, zoom = 1 + 0.5 * q * j / N, a = 0.30 * (1 - j / (N + 1)) } end
+	end
+	s.blur = s.blur + 0.03 * u.em * q
+	s.a = s.a * smooth(v * 2.2)
+end
+
+A["Baseline"] = function(s, v)
+	s.pvy = -1
+	s.sy = s.sy * max(0.001, outBack(v, 1.7))
+	s.a = s.a * clamp(v * 8, 0, 1)
+end
+
+A["Zigzag"] = function(s, v, u)
+	local q = 1 - outBack(v, 1.4)
+	local side = u.i % 2 == 0 and 1 or -1
+	if u.dx ~= 0 then s.dx = s.dx + side * u.dist * 1.3 * q else s.dy = s.dy + side * u.dist * 1.3 * q end
+	s.rz = s.rz + side * 12 * q
+	s.a = s.a * clamp(v * 3, 0, 1)
+end
+
+A["Squash"] = function(s, v, u)
+	-- drops, flattens on the floor, springs back
+	s.pvy = -1
+	if v < 0.4 then
+		local f = v / 0.4
+		s.dy = s.dy + 1.5 * u.dist * (1 - f * f)
+		s.sy, s.sx = s.sy * (1 + 0.25 * f), s.sx * (1 - 0.15 * f)
+	else
+		local f = (v - 0.4) / 0.6
+		local w = cos(f * pi * 3) * exp(-4 * f) * (1 - f)
+		s.sy, s.sx = s.sy * (1 - 0.5 * w), s.sx * (1 + 0.35 * w)
+	end
+	s.a = s.a * clamp(v * 8, 0, 1)
+end
+
+A["Blinds"] = function(s, v) s.blinds = smooth(v) end
+
+A["Unstack"] = function(s, v, u)
+	-- everything starts piled up in the middle and spreads out
+	local q = 1 - outBack(v, 1.1)
+	s.dx = s.dx - u.rx * q
+	s.dy = s.dy - u.ry * q
+	s.a = s.a * clamp(v * 4, 0, 1)
+end
+
+-- letters squeeze in from nothing and push the others along (the widths change in "widths")
+A["Push"] = function(s, v) s.a = s.a * clamp(v * 8, 0, 1) end
+
+A["Stamp"] = function(s, v, u)
+	-- comes down fast, hits, and rattles a little
+	if v < 0.35 then
+		local f = v / 0.35
+		local k = 1 + 1.3 * (1 - f * f * f)
+		s.sx, s.sy = s.sx * k, s.sy * k
+		s.rz = s.rz + 7 * (1 - f)
+		s.a = s.a * clamp(f * 1.6, 0, 1)
+	else
+		local q = (1 - (v - 0.35) / 0.65) ^ 3
+		s.sx, s.sy = s.sx * (1 - 0.05 * q), s.sy * (1 - 0.05 * q)
+		s.dx = s.dx + (u.step(1) - 0.5) * 0.12 * u.dist * q
+		s.dy = s.dy + (u.step(2) - 0.5) * 0.12 * u.dist * q
+	end
+end
+
+-- how far units overlap in time. Typewriter and friends need clean steps.
+local STAGGER = { ["Typewriter"] = 0.999, ["Hacked"] = 0.65, ["Unstack"] = 0.25, ["Push"] = 0.7 }
+
+------------------------------------------------------------------------------
+-- text layout
+------------------------------------------------------------------------------
+local function decode(str)
+	local out, i, n = {}, 1, #str
+	while i <= n do
+		local c = str:byte(i)
+		local cp, len
+		if c < 0x80 then cp, len = c, 1
+		elseif c < 0xE0 then cp, len = c % 0x20, 2
+		elseif c < 0xF0 then cp, len = c % 0x10, 3
+		else cp, len = c % 0x08, 4 end
+		for k = 1, len - 1 do cp = cp * 64 + ((str:byte(i + k) or 0x80) % 0x40) end
+		-- skip direction marks and joiners, they have no picture
+		if not (cp >= 0x200B and cp <= 0x200F) and cp ~= 0xFE0F and cp ~= 13 then out[#out + 1] = cp end
+		i = i + len
+	end
+	return out
+end
+
+local MIRROR = { [40] = 41, [41] = 40, [91] = 93, [93] = 91, [123] = 125, [125] = 123, [60] = 62, [62] = 60 }
+
+local function direction(cp)
+	if (cp >= 0x0590 and cp <= 0x08FF) or (cp >= 0xFB1D and cp <= 0xFDFF) then return "R" end
+	if (cp >= 48 and cp <= 57) then return "N" end
+	if (cp >= 65 and cp <= 90) or (cp >= 97 and cp <= 122) or cp >= 0xC0 and cp < 0x2000 then return "L" end
+	return "-"
+end
+
+-- puts one line in the order it is drawn, left to right. Hebrew runs right to left,
+-- numbers and Latin words inside it keep their own order.
+local function visualOrder(cps)
+	local n, base = #cps, nil
+	local dir = {}
+	for i = 1, n do
+		dir[i] = direction(cps[i])
+		if not base and (dir[i] == "R" or dir[i] == "L") then base = dir[i] end
+	end
+	base = base or "L"
+	local hasR = false
+	for i = 1, n do
+		if dir[i] == "R" then hasR = true end
+	end
+	local order = {}
+	if not hasR then for i = 1, n do order[i] = i end return order, false end
+	-- separators inside a number stay with the number (3.5, 10:30, 1,000)
+	for i = 2, n - 1 do
+		if dir[i] == "-" and dir[i - 1] == "N" and dir[i + 1] == "N" and (cps[i] == 44 or cps[i] == 46 or cps[i] == 58 or cps[i] == 47) then dir[i] = "N" end
+	end
+	-- % $ and shekel signs touching a number go with it
+	for i = 1, n do
+		if dir[i] == "-" and (cps[i] == 37 or cps[i] == 36 or cps[i] == 0x20AA or cps[i] == 0x20AC)
+			and (dir[i - 1] == "N" or dir[i + 1] == "N") then dir[i] = "N" end
+	end
+	-- a number after a Latin word belongs to it, any other number counts as part of the
+	-- Hebrew around it (this is the standard Unicode order)
+	local strong = base
+	for i = 1, n do
+		if dir[i] == "L" or dir[i] == "R" then strong = dir[i]
+		elseif dir[i] == "N" and strong == "L" then dir[i] = "L" end
+	end
+	local function side(d) return d == "N" and "R" or d or base end
+	local i = 1
+	while i <= n do
+		if dir[i] == "-" then
+			local j = i
+			while j <= n and dir[j] == "-" do j = j + 1 end
+			local before, after = side(dir[i - 1]), side(dir[j])
+			local d = before == after and before or base
+			for k = i, j - 1 do dir[k] = d end
+			i = j
+		else i = i + 1 end
+	end
+	for i = 1, n do if dir[i] == "N" then dir[i] = "L" end end
+	local runs = {}
+	i = 1
+	while i <= n do
+		local j = i
+		while j < n and dir[j + 1] == dir[i] do j = j + 1 end
+		runs[#runs + 1] = { i, j, dir[i] }
+		i = j + 1
+	end
+	local a, b, st = 1, #runs, 1
+	if base == "R" then a, b, st = #runs, 1, -1 end
+	for r = a, b, st do
+		local run = runs[r]
+		if run[3] == "R" then for k = run[2], run[1], -1 do order[#order + 1] = k end
+		else for k = run[1], run[2] do order[#order + 1] = k end end
+	end
+	return order, true, dir
+end
+
+local function isMark(cp) return (cp >= 0x0591 and cp <= 0x05C7 and cp ~= 0x05BE and cp ~= 0x05C0 and cp ~= 0x05C3) or (cp >= 0x0300 and cp <= 0x036F) end
+
+-- returns letters with their place in the finished text
+-- A font that borrows the letters it lacks. Most Latin fonts have no Hebrew and draw an
+-- empty box instead, so those letters come from a system font that has them.
+local BORROW = { "Arial Hebrew", "Arial", "Arial Unicode MS", "Helvetica Neue" }
+local function openFont(font, style)
+	local function load(f, st)
+		local t = TextStyleFontMetrics(TextStyleFont(f, st))
+		-- a font that is not installed comes back with no widths at all
+		if t and (t:CharacterWidth(65) or 0) + (t:CharacterWidth(0x5D0) or 0) + (t:CharacterWidth(32) or 0) > 0 then return t end
+	end
+	local main = load(font, style) or load("Helvetica Neue", "Bold") or load("Arial", "Bold")
+	if not main then return nil end
+	local function look(t, cp)
+		local sh = t:GetCharacterShape(cp, false)
+		if not sh then return nil end
+		local a, b = sh:Boundary()
+		return a and string.format("%.1f %.1f %.1f %.1f", a.X, a.Y, b.X, b.Y) or nil
+	end
+	local function has(t, cp)
+		local l = look(t, cp)
+		return l ~= nil and l ~= look(t, 0xFFFF)
+	end
+	local low = (style or ""):lower()
+	local bold = low:find("bold") or low:find("black") or low:find("heavy") or font:lower():find("black") or font:lower():find("bold")
+	local from, extra = {}, {}
+	local function pick(cp)
+		-- a plain H fills the same rectangle as the empty box in some fonts, so X is asked instead
+		if cp < 0x80 and (cp ~= 72 or has(main, 88)) or cp == 0xA0 or cp >= 0x2000 and cp < 0x2010 then return main end
+		if from[cp] then return from[cp] end
+		local t = main
+		if not has(main, cp) then
+			for _, name in ipairs(BORROW) do
+				if extra[name] == nil then extra[name] = load(name, bold and "Bold" or "Regular") or false end
+				if extra[name] and has(extra[name], cp) then t = extra[name] break end
+			end
+		end
+		from[cp] = t
+		return t
+	end
+	return {
+		Scale = main.Scale, TextAscent = main.TextAscent, TextDescent = main.TextDescent,
+		CharacterWidth = function(_, cp) return pick(cp):CharacterWidth(cp) end,
+		CharacterKerning = function(_, a, b)
+			local t = pick(a)
+			return t == pick(b) and t:CharacterKerning(a, b) or 0
+		end,
+		GetCharacterShape = function(_, cp)
+			local t = pick(cp)
+			local sh = t:GetCharacterShape(cp, false)
+			if sh and t ~= main then local k = main.Scale / t.Scale sh = sh:TransformOfShape(Matrix4(mScale(k, k))) end
+			return sh
+		end,
+	}
+end
+
+-- *word* is a key word, ~word~ is a small one. A lonely star stays a star.
+local function readMarks(text)
+	local _, stars = text:gsub("%*", "")
+	local _, waves = text:gsub("~", "")
+	return stars >= 2, waves >= 2
+end
+
+-- splits the text into words, each with its own marks, so it can be shown in parts
+local function splitWords(text)
+	local star, wave = readMarks(text)
+	local list, a, b = {}, false, false
+	for w in text:gmatch("%S+") do
+		local plain, ka, kb = "", false, false
+		for ch in w:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+			if ch == "*" and star then a = not a
+			elseif ch == "~" and wave then b = not b
+			else plain = plain .. ch ka = ka or a kb = kb or b end
+		end
+		if plain ~= "" then
+			if ka then plain = "*" .. plain .. "*" elseif kb then plain = "~" .. plain .. "~" end
+			list[#list + 1] = plain
+		end
+	end
+	return list
+end
+
+-- numbers in the text run up to their value. With key words, only numbers inside them do.
+local function countText(text, from, e)
+	local function run(num)
+		local clean = num:gsub(",", "")
+		local target = tonumber(clean)
+		if not target then return num end
+		local dec = clean:match("%.(%d+)$")
+		local str = string.format("%." .. (dec and #dec or 0) .. "f", from + (target - from) * e)
+		if num:find(",") or (target >= 10000 and num:find(",")) then
+			local head, tail = str:match("^(%-?%d+)(.*)$")
+			head = head:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""):gsub("^%-,", "-")
+			str = head .. tail
+		end
+		return str
+	end
+	local pat = "%d[%d,]*%.?%d*"
+	local function all(t) return (t:gsub(pat, function(n)
+		local tail = n:match("[,%.]$") or ""
+		return run(tail ~= "" and n:sub(1, -2) or n) .. tail
+	end)) end
+	if text:find("%*[^%*]*%d[^%*]*%*") then return (text:gsub("%*[^%*]*%*", all)) end
+	return all(text)
+end
+
+local function arrange(tfm, p)
+	local S = p.size
+	local k = S / tfm.Scale
+	local star, wave = readMarks(p.text)
+	local inStar, inWave = false, false
+	local digitW
+	if p.count > 0 then
+		digitW = 0
+		for d = 48, 57 do digitW = max(digitW, tfm:CharacterWidth(d)) end
+	end
+	local asc, desc = tfm.TextAscent * 10 * S, tfm.TextDescent * 10 * S
+	local cap = asc * 0.74
+	local h = tfm:GetCharacterShape(72, false)
+	if h then local _, b = h:Boundary() if b and b.Y > 0 then cap = b.Y * k end end
+	local em = cap / 0.714
+	p.letterSpace = p.letterSpace0 + p.slowSpread * p.t * 0.05
+	cap = cap * p.tall
+	local lineH = (asc + desc) * p.lineSpace * p.tall
+
+	local L = { letters = {}, rows = {}, em = em, cap = cap, asc = asc, desc = desc, k = k, lines = 0, x0 = 1e9, x1 = -1e9 }
+	local lines = {}
+	for line in (p.text .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
+	while #lines > 1 and lines[#lines] == "" do lines[#lines] = nil end
+	L.lines = #lines
+
+	local order, word = 0, 0
+	for li, str in ipairs(lines) do
+		local cps, kind = {}, {}
+		for _, cp in ipairs(decode(str)) do
+			if cp == 42 and star then inStar = not inStar
+			elseif cp == 126 and wave then inWave = not inWave
+			else cps[#cps + 1] = cp kind[#cps] = inStar and 1 or inWave and 2 or 0 end
+		end
+		-- +4% and -4% can have their own colours
+		local signs = {}
+		if p.signs then
+			local cur
+			for i, cp in ipairs(cps) do
+				if cp == 32 then cur = nil
+				elseif cur == nil then cur = (cp == 43 or cp == 0x25B2) and 1 or (cp == 45 or cp == 0x2212 or cp == 0x25BC) and 2 or 0 end
+				signs[i] = cur or 0
+			end
+		end
+		local vis, rtl, dirs = visualOrder(cps)
+		-- reading order decides what appears first
+		local logical, words, inWord = {}, {}, false
+		for i, cp in ipairs(cps) do
+			if cp == 32 or cp == 9 or cp == 0xA0 then inWord = false
+			else
+				if not inWord then word = word + 1 inWord = true end
+				order = order + 1
+				logical[i], words[i] = order, word
+			end
+		end
+		local x, prev = 0, nil
+		local row = {}
+		for _, i in ipairs(vis) do
+			local cp = cps[i]
+			if rtl and dirs[i] == "R" and MIRROR[cp] then cp = MIRROR[cp] end
+			local mk = kind[i]
+			local face = mk == 1 and p.tfm2 or tfm
+			local z = mk == 1 and p.accSize or mk == 2 and p.smallSize or 1
+			local digit = cp >= 48 and cp <= 57
+			local w = face:CharacterWidth(cp) * 10 * S * z
+			if digitW and digit then w = (face == tfm and digitW or face:CharacterWidth(48)) * 10 * S * z end
+			if isMark(cp) then w = 0 end
+			if prev and not rtl and not digitW then x = x + face:CharacterKerning(prev, cp) * 10 * S * z end
+			if logical[i] then
+				row[#row + 1] = { cp = cp, x = x + w / 2, y = 0, w = w, z = z, f = face, k = S / face.Scale, mark = mk, sign = signs[i] or 0, digit = digit, wx = 1, i = logical[i], word = words[i], line = li }
+			else
+				x = x + p.wordSpace * em * z
+			end
+			x = x + w + (w > 0 and p.letterSpace * em * z or 0)
+			prev = cp
+		end
+		row.width, row.rtl = x - p.letterSpace * em, rtl
+		L.rows[li] = row
+	end
+
+	-- poster block: every line is made as wide as the widest one
+	local widest = 0
+	for _, row in ipairs(L.rows) do if #row > 0 then widest = max(widest, row.width) end end
+	L.widest = widest
+	local tight = max(0, (p.lineSpace - 0.5) * 0.4) * em
+	local blockH = 0
+	for li, row in ipairs(L.rows) do
+		row.s, row.wx = 1, 1
+		if p.fit > 0 and #row > 0 and row.width > 0 then
+			local f = widest / row.width
+			if p.fit == 1 then row.s = min(f, 6) else row.wx = min(f, 6) end
+		end
+		-- the biggest letters of a line decide its height
+		local big = #row > 0 and 0 or 1
+		for _, c in ipairs(row) do big = max(big, c.z) end
+		row.cap = cap * row.s * big
+		if p.fit == 0 then row.drop = li == 1 and row.cap or lineH * (0.25 + 0.75 * big)
+		else row.drop = row.cap + (li == 1 and 0 or tight) end
+		blockH = blockH + row.drop
+	end
+	local y = p.cy + blockH / 2
+	for _, row in ipairs(L.rows) do
+		y = y - row.drop
+		local f = row.s * row.wx
+		local x = row.width * f
+		local shift = p.align == 0 and 0 or (p.align == 1 and -x / 2 or -x)
+		row.y = y
+		for _, c in ipairs(row) do
+			c.x, c.w, c.y, c.s, c.wx, c.cap = c.x * f + shift + p.cx, c.w * f, y, row.s * c.z, row.wx, cap * row.s * c.z
+			L.x0, L.x1 = min(L.x0, c.x - c.w / 2), max(L.x1, c.x + c.w / 2)
+			L.letters[#L.letters + 1] = c
+		end
+	end
+	if #L.letters == 0 then return L end
+	table.sort(L.letters, function(a, b) return a.i < b.i end)
+	local run, was = 0, 0
+	for _, c in ipairs(L.letters) do
+		if c.mark == 1 and was ~= 1 then run = run + 1 end
+		c.markRun, was = run, c.mark
+	end
+	L.y0, L.y1 = p.cy - blockH / 2, p.cy + blockH / 2
+	L.mx, L.my = (L.x0 + L.x1) / 2, (L.y0 + L.y1) / 2
+	return L
+end
+
+-- text that is too wide for the picture gets smaller. The size comes from the finished text,
+-- so it stays the same while numbers run up and words change.
+local function layout(tfm, p)
+	if p.keep and p.ticker == 0 then
+		local text, spread = p.text, p.slowSpread
+		p.text, p.slowSpread = p.fullText, 0
+		local w = arrange(tfm, p).widest
+		p.text, p.slowSpread = text, spread
+		if w > 0.88 then p.size = p.size * 0.88 / w end
+	end
+	return arrange(tfm, p)
+end
+
+-- letters of a line trade width with each other, the line keeps its length
+local function widths(L, factor)
+	for _, row in ipairs(L.rows) do
+		local n = #row
+		if n > 0 then
+			local sum, new = 0, 0
+			local f = {}
+			for j, c in ipairs(row) do
+				f[j] = factor(c, j, n)
+				sum, new = sum + c.w, new + c.w * f[j]
+			end
+			if new > 1e-7 then
+				local x, k = row[1].x - row[1].w / 2, sum / new
+				local gap
+				for j, c in ipairs(row) do
+					local nxt = row[j + 1]
+					gap = nxt and (nxt.x - nxt.w / 2) - (c.x + c.w / 2) or 0
+					local q = f[j] * k
+					c.wx, c.w = c.wx * q, c.w * q
+					c.x = x + c.w / 2
+					x = x + c.w + gap
+				end
+			end
+		end
+	end
+end
+
+-- groups letters into the units that move together
+local function group(L, by)
+	local units, at = {}, {}
+	for _, c in ipairs(L.letters) do
+		local id = by == 0 and c.i or by == 1 and c.word or by == 2 and c.line or 1
+		local g = at[id]
+		if not g then
+			g = { letters = {}, x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, i = #units + 1 }
+			at[id] = g
+			units[#units + 1] = g
+		end
+		g.letters[#g.letters + 1] = c
+		c.unit = g
+		g.x0, g.x1 = min(g.x0, c.x - c.w / 2), max(g.x1, c.x + c.w / 2)
+		g.y0, g.y1 = min(g.y0, c.y), max(g.y1, c.y + c.cap)
+	end
+	for _, g in ipairs(units) do
+		g.cx, g.cy = (g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2
+	end
+	return units
+end
+
+-- 0 = goes first, 1 = goes last
+local function rankUnits(units, mode, seed)
+	local n = #units
+	local rank = {}
+	if n == 1 then return { 0 } end
+	if mode == 4 then
+		local list = {}
+		for i = 1, n do list[i] = { i, hash(i, 91.7, seed) } end
+		table.sort(list, function(a, b) return a[2] < b[2] end)
+		for r, it in ipairs(list) do rank[it[1]] = (r - 1) / (n - 1) end
+		return rank
+	end
+	local m = (n + 1) / 2
+	for i = 1, n do
+		if mode == 1 then rank[i] = (n - i) / (n - 1)
+		elseif mode == 2 then rank[i] = abs(i - m) / (m - 1 + 1e-9)
+		elseif mode == 3 then rank[i] = 1 - abs(i - m) / (m - 1 + 1e-9)
+		else rank[i] = (i - 1) / (n - 1) end
+		rank[i] = clamp(rank[i], 0, 1)
+	end
+	return rank
+end
+
+------------------------------------------------------------------------------
+-- curve: where a flat letter ends up on the bent line
+------------------------------------------------------------------------------
+local function curveMatrix(p, L, c)
+	if p.curve == 0 then return nil end
+	local hw = max((L.x1 - L.x0) / 2, 1e-6)
+	local rel = c.x - L.mx
+	local u = clamp(rel / hw, -1, 1)
+	local a = p.curve
+	local my = L.my
+	if p.curveStyle == 0 then
+		-- letters stand on a circle
+		local th = a * pi
+		local R = hw * 2 / th
+		local ang = rel / R
+		local r = R + (c.y - my)
+		local sag = R * (1 - cos(th / 2)) / 2
+		local nx, ny = L.mx + r * sin(ang), my - R + r * cos(ang) + sag
+		return mul(mul(mMove(-c.x, -c.y), mRotZ(-ang * 180 / pi)), mMove(nx, ny + p.curveY))
+	elseif p.curveStyle == 1 then
+		-- balloon: the middle swells
+		local s = max(0.05, 1 + a * 1.4 * (1 - u * u) - max(0, a) * 0.25)
+		return mul(mul(mMove(-c.x, -my), mScale(1, s)), mMove(c.x, my + p.curveY))
+	elseif p.curveStyle == 2 then
+		-- arch: letters stay upright and lean with the slope
+		local lift = a * hw * 0.8 * (0.5 - u * u)
+		return mul({ 1, -a * 1.6 * u, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, a * 1.6 * u * c.x, 0, 1 }, mMove(0, lift + p.curveY))
+	end
+	-- wave
+	local lift = a * hw * 0.35 * sin(u * pi * 1.5)
+	local slope = a * 0.35 * pi * 1.5 * cos(u * pi * 1.5)
+	return mul(mul(mMove(-c.x, -c.y), mRotZ(math.atan(slope) * 180 / pi)), mMove(c.x, c.y + lift + p.curveY))
+end
+
+------------------------------------------------------------------------------
+-- one frame: works out every drawing step, draws nothing itself
+------------------------------------------------------------------------------
+local SCRAMBLE = {}
+for c in ("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&@$<>/=+*?"):gmatch(".") do SCRAMBLE[#SCRAMBLE + 1] = c:byte() end
+local SCRAMBLE_HE = {}
+for c = 0x5D0, 0x5EA do if c ~= 0x5DA and c ~= 0x5DD and c ~= 0x5DF and c ~= 0x5E3 and c ~= 0x5E5 then SCRAMBLE_HE[#SCRAMBLE_HE + 1] = c end end
+
+local DIRS = { [0] = { 0, 1 }, { 0, -1 }, { -1, 0 }, { 1, 0 } } -- up, down, left, right
+
+-- letters that hang below the line
+local TAILS = {}
+for c in ("gjpqyQ,;"):gmatch(".") do TAILS[c:byte()] = true end
+for _, c in ipairs({ 0x5DA, 0x5DF, 0x5E3, 0x5E5, 0x5E7 }) do TAILS[c] = true end
+
+local function newState()
+	return { dx = 0, dy = 0, sx = 1, sy = 1, rx = 0, ry = 0, rz = 0, skew = 0, zoom = 1, a = 1, fill = 1, line = 0,
+		blur = 0, bx = 0, by = 0, ink = 0, dis = 0, glitch = 0, pvx = 0, pvy = 0 }
+end
+
+local function frame(tfm, p)
+	local L = layout(tfm, p)
+	local out = { items = {}, L = L, glitch = 0, ink = false, line = false }
+	if #L.letters == 0 then return out end
+
+	-- "frame look": the animation runs on fewer frames than the video
+	local t = p.t
+	if p.look > 0 then t = floor(t * p.look + 1e-4) / p.look end
+
+	local units = group(L, p.by)
+	local n = #units
+	local rank = rankUnits(units, p.order, p.seed)
+	local rankOut = p.orderOut == 5 and rank or rankUnits(units, p.orderOut, p.seed + 3)
+	-- a ripple always runs out from the middle
+	if p.animIn == "Ripple" then rank = rankUnits(units, 2, 0) end
+	if p.animOut == "Ripple" then rankOut = rankUnits(units, 3, 0) end
+
+	local Tin = p.animIn == "None" and 0 or p.tin
+	local Tout = p.animOut == "None" and 0 or p.tout
+	local D = max(p.dur - 1 / p.fps, 1 / p.fps)
+	if Tin + Tout > D then local k = D / (Tin + Tout) Tin, Tout = Tin * k, Tout * k end
+
+	-- captions: which word is being said right now
+	local now, since, wordBox = 0, 0, {}
+	if p.cap > 0 and p.wordAt then
+		for i, at in ipairs(p.wordAt) do if t >= at - 1e-4 then now, since = i, t - at end end
+	end
+	for _, c in ipairs(L.letters) do
+		local b = wordBox[c.word] or { x0 = 1e9, x1 = -1e9, y0 = c.y, y1 = c.y, mark = c.mark }
+		b.x0, b.x1, b.y1 = min(b.x0, c.x - c.w / 2), max(b.x1, c.x + c.w / 2), max(b.y1, c.y + c.cap)
+		wordBox[c.word] = b
+	end
+
+	local function progress(time, T, r, anim)
+		local s = STAGGER[anim] or (p.stagger * 0.92)
+		if n == 1 then s = 0 end
+		local d = T * (1 - s)
+		return clamp((time - r * (T - d)) / max(d, 1e-5), 0, 1)
+	end
+
+	-- wide and narrow letters
+	local pushIn, pushOut = p.animIn == "Push" and Tin > 0, p.animOut == "Push" and Tout > 0 and t > D - Tout
+	if p.stretch > 0 or pushIn or pushOut then
+		widths(L, function(c, j, m)
+			local f = exp(p.stretch * 1.5 * sin(2 * pi * (t * p.stretchSpeed - j / m * 0.9)))
+			local i = c.unit.i
+			if pushIn then f = f * max(1e-4, outBack(progress(t, Tin, rank[i], "Push"), 1.1)) end
+			if pushOut then f = f * max(1e-4, outCubic(1 - progress(t - (D - Tout), Tout, rankOut[i], "Push"))) end
+			return f
+		end)
+		units = group(L, p.by)
+	end
+
+	local step = floor(t * 14 + 1e-4)
+	local wt = t * p.wSpeed
+	local tt = t * p.tSpeed
+	local textMove
+	if p.slant ~= 0 then textMove = mul(mul(mMove(0, -L.my), mSkew(p.slant * 0.7)), mMove(0, L.my)) end
+	if p.angle ~= 0 then
+		local r = mul(mul(mMove(-L.mx, -L.my), mRotZ(p.angle)), mMove(L.mx, L.my))
+		textMove = textMove and mul(textMove, r) or r
+	end
+	if p.slowZoom ~= 0 then
+		local z = max(0.05, 1 + p.slowZoom * 0.06 * t)
+		local m = mul(mul(mMove(-L.mx, -L.my), mScale(z, z)), mMove(L.mx, L.my))
+		textMove = textMove and mul(textMove, m) or m
+	end
+	local still = textMove
+	local tick
+	if p.ticker ~= 0 then
+		local wid = L.x1 - L.x0 + 1.1 * L.em
+		local run = -t * p.ticker * 1.2 * L.em
+		tick = { run = run - floor(run / wid) * wid, wid = wid, n = ceil(1.2 / wid) + 1 }
+	end
+	if p.tAmount > 0 then
+		local k = p.tAmount * L.em
+		local r = mul(mul(mul(mMove(-L.mx, -L.my), mRotZ(wobble(tt, 7, 3) * p.tAmount * 9)), mMove(L.mx, L.my)),
+			mMove(wobble(tt, 1, 5) * k * 0.6, wobble(tt, 2, 9) * k * 0.6))
+		textMove = textMove and mul(textMove, r) or r
+	end
+
+	local lastShown = 0
+	for i, g in ipairs(units) do
+		local s = newState()
+		local u = {
+			em = L.em, amount = p.distance, dist = p.distance * L.em, i = i, n = n, t = t,
+			x0 = g.x0, x1 = g.x1, y0 = g.y0 - 0.26 * L.em, y1 = g.y1 + 0.16 * L.em,
+			rx = g.cx - L.mx, ry = g.cy - L.my,
+			rnd = function(k) return hash(i, k, p.seed) end,
+			step = function(k) return hash(i + step * 0.37, k, p.seed) end,
+		}
+		local live = true
+		if Tin > 0 then
+			local v = progress(t, Tin, rank[i], p.animIn)
+			if p.cap == 4 and p.by == 1 and p.wordAt then v = clamp((t - (p.wordAt[g.letters[1].word] or 0) + 0.03) / min(Tin, 0.4), 0, 1) end
+			if v <= 0 then live = false
+			elseif v < 1 or t < Tin and p.cap ~= 4 then
+				local d = DIRS[p.dirIn]
+				u.dx, u.dy = d[1], d[2]
+				u.vg = clamp(t / Tin, 0, 1)
+				-- these two follow the whole text, not only this unit
+				if v < 1 or p.animIn == "Tracking" or p.animIn == "Glitch" then A[p.animIn](s, v, u) end
+			end
+		end
+		if live and Tout > 0 and t > D - Tout then
+			local to = t - (D - Tout)
+			local v = 1 - progress(to, Tout, rankOut[i], p.animOut)
+			if v <= 0 then live = false
+			elseif v < 1 or p.animOut == "Tracking" or p.animOut == "Glitch" then
+				local d = DIRS[p.dirOut]
+				u.dx, u.dy = d[1], d[2]
+				u.vg = 1 - clamp(to / Tout, 0, 1)
+				A[p.animOut](s, v, u)
+			end
+		end
+		if live then lastShown = max(lastShown, i) end
+		if live and s.a > 0.004 then
+			out.glitch = max(out.glitch, s.glitch)
+			-- the unit turns and scales around this point
+			local px = g.cx + s.pvx * (g.x1 - g.x0) / 2
+			local py = g.cy + s.pvy * (g.y1 - g.y0) / 2
+			local function unitMatrix(e)
+				local m = mMove(-px, -py)
+				local es = e and e.s or 1
+				if s.sx ~= 1 or s.sy ~= 1 or es ~= 1 then m = mul(m, mScale(s.sx * es, s.sy * es)) end
+				if s.skew ~= 0 then m = mul(m, mSkew(s.skew)) end
+				if s.rz ~= 0 then m = mul(m, mRotZ(s.rz)) end
+				if s.rx ~= 0 or s.ry ~= 0 then
+					m = mul(mul(mul(m, mRotX(s.rx)), mRotY(s.ry)), mPersp(0.22 / L.em))
+				end
+				m = mul(m, mMove(px + s.dx + (e and e.dx or 0), py + s.dy + (e and e.dy or 0)))
+				local z = s.zoom * (e and e.zoom or 1)
+				if z ~= 1 then m = mul(mul(mul(m, mMove(-L.mx, -L.my)), mScale(z, z)), mMove(L.mx, L.my)) end
+				return m
+			end
+			if n == 1 then out.frameMove, out.frameA = unitMatrix(nil), s.a end
+			if tick then
+				s.dx, s.echo = s.dx + tick.run, {}
+				for q = -tick.n, tick.n do if q ~= 0 then s.echo[#s.echo + 1] = { dx = q * tick.wid, dy = 0, a = 1 } end end
+			end
+			local copies = { false }
+			if s.echo then for _, e in ipairs(s.echo) do copies[#copies + 1] = e end end
+			for ci = #copies, 1, -1 do
+				local e = copies[ci] or nil
+				local um = unitMatrix(e)
+				for _, c in ipairs(g.letters) do
+					local cp = c.cp
+					local dim, pop = 1, 0
+					if p.cap == 3 and c.word > now then dim = 0.28 end
+					if p.cap > 0 and c.word == now then pop = p.capPop * outBack(clamp(since / 0.18, 0, 1), 2) end
+					local code = c.mark == 1 and 1 or c.sign == 1 and 0.33 or c.sign == 2 and 0.66 or 0
+					if p.cap == 1 or p.cap == 2 then code = c.word == now and 1 or 0 end
+					if s.scramble then
+						local set = direction(cp) == "R" and SCRAMBLE_HE or SCRAMBLE
+						cp = set[1 + floor(hash(c.i, s.scramble, p.seed) * #set)]
+					end
+					-- a stand-in letter is squeezed into the space of the real one
+					local fit = 1
+					if s.scramble then fit = clamp(c.w / max(c.f:CharacterWidth(cp) * 10 * p.size * c.s * c.wx, 1e-6), 0.45, 1.25) end
+					local m = mul(mul(mScale(c.k * fit * c.s * c.wx, c.k * c.s * p.tall), mMove(c.x, c.y)), um)
+					local clips
+					-- clip boxes sit still while the letter moves through them
+					if s.cell then clips = { { c.x - c.w / 2 - 0.04 * L.em, u.y0, c.x + c.w / 2 + 0.04 * L.em, u.y1 } }
+						if u.dx ~= 0 then clips = { { u.x0 - 0.04 * L.em, u.y0, u.x1 + 0.04 * L.em, u.y1 } } end
+					elseif s.clip then clips = { s.clip }
+					elseif s.blinds then
+						clips = {}
+						local N = 6
+						local hh = (u.y1 - u.y0) / N
+						for b = 0, N - 1 do clips[#clips + 1] = { u.x0 - L.em, u.y0 + (b + 1) * hh - hh * s.blinds, u.x1 + L.em, u.y0 + (b + 1) * hh } end
+					end
+					local cm = curveMatrix(p, L, c)
+					local post = cm
+					if pop ~= 0 then
+						local b = wordBox[c.word]
+						local x, y = (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2
+						local m1 = mul(mul(mMove(-x, -y), mScale(1 + pop, 1 + pop)), mMove(x, y))
+						post = post and mul(m1, post) or m1
+					end
+					if p.wAmount > 0 then
+						local k = p.wAmount * L.em
+						local wm = mul(mul(mul(mMove(-c.x, -c.y - c.cap / 2), mRotZ(wobble(wt, c.i, 31) * p.wAmount * 40)),
+							mMove(c.x, c.y + c.cap / 2)), mMove(wobble(wt, c.i, 11) * k * 0.35, wobble(wt, c.i, 23) * k * 0.6))
+						post = post and mul(wm, post) or wm
+					end
+					if textMove then post = post and mul(post, textMove) or textMove end
+					local item = {
+						cp = cp, f = c.f, code = code, m = m, post = post, clips = clips,
+						a = s.a * dim * (e and e.a or 1), fill = s.fill, line = s.line,
+						bx = s.blur + s.bx, by = s.blur + s.by, ink = s.ink, dis = s.dis,
+					}
+					if s.line > 0 then out.line = true end
+					if s.ink > 0 then out.ink = true end
+					if c.digit and p.count == 2 and t < p.countTime then
+						-- counter wheels: this digit leaves upwards while the next one comes from below
+						local e1 = outCubic(clamp((t - 0.05 * (c.i % 7)) / max(p.countTime - 0.3, 0.1), 0, 1))
+						local pos = (cp - 48 + 10 * (1 + c.i % 3)) * e1
+						local d = floor(pos)
+						local hgt = c.cap * 1.3
+						local cell = { { c.x - c.w * 0.62, c.y - c.cap * 0.14, c.x + c.w * 0.62, c.y + c.cap * 1.14 } }
+						for q = 0, 1 do
+							local it = {}
+							for a1, b1 in pairs(item) do it[a1] = b1 end
+							it.cp = 48 + (d + q) % 10
+							it.m = mul(m, mMove(0, (pos - d - q) * hgt))
+							it.clips = cell
+							out.items[#out.items + 1] = it
+						end
+					else out.items[#out.items + 1] = item end
+				end
+			end
+		end
+	end
+
+	local gone = Tout > 0 and clamp((t - (D - Tout)) / Tout, 0, 1) or 0
+	local come = Tin > 0 and clamp(t / Tin, 0, 1) or 1
+	if n > 1 then out.frameA = smooth(come * 1.5) * (1 - smooth(gone)) end
+	out.move = textMove
+
+	-- rows of the same text running behind it
+	if p.rows > 0 then
+		out.rows = {}
+		local hgt = L.y1 - L.y0 + p.rowGap * L.em
+		local wid = L.x1 - L.x0 + 0.45 * L.em
+		local far = ceil(0.9 / wid)
+		local a = smooth(come * 1.3) * (1 - smooth(gone * 1.2))
+		for q = 1, p.rows do
+			for _, side in ipairs({ 1, -1 }) do
+				local run = t * p.rowSpeed * 0.8 * L.em * (q % 2 == 0 and 1 or -1) * side + q * 0.31 * wid
+				run = run - floor(run / wid) * wid
+				-- the rows slide apart as they arrive
+				local open = outExpo(clamp(come * 1.2, 0, 1))
+				for c = -far - 1, far do
+					out.rows[#out.rows + 1] = { x = c * wid + run, y = side * q * hgt * (0.55 + 0.45 * open), a = a, move = still }
+				end
+			end
+		end
+	end
+
+	-- paper strips behind lines, words or everything
+	if p.strip > 0 or p.cap == 2 then
+		out.strips = {}
+		local boxes, at = {}, {}
+		for _, c in ipairs(p.cap == 2 and {} or L.letters) do
+			local id = p.strip == 1 and c.line or p.strip == 2 and c.word or p.strip == 4 and (c.mark == 1 and c.line * 1000 + (c.markRun or 0)) or p.strip == 3 and 1
+			if id then
+			local b = at[id]
+			if not b then
+				b = { x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, start = 1e9, rtl = direction(c.cp) == "R", big = c.s }
+				at[id] = b
+				boxes[#boxes + 1] = b
+			end
+			b.x0, b.x1 = min(b.x0, c.x - c.w / 2), max(b.x1, c.x + c.w / 2)
+			local low = TAILS[c.cp] and 0.24 * L.em * c.s * p.tall or 0
+			b.y0, b.y1 = min(b.y0, c.y - low), max(b.y1, c.y + c.cap)
+			b.start = min(b.start, rank[c.unit.i])
+			end
+		end
+		if p.cap == 2 and wordBox[now] then
+			-- one box that jumps from word to word
+			local a, b = wordBox[now - 1], wordBox[now]
+			local e1 = a and abs(a.y0 - b.y0) < 1e-6 and outExpo(clamp(since / 0.16, 0, 1)) or 1
+			a = a or b
+			boxes[1] = { x0 = a.x0 + (b.x0 - a.x0) * e1, x1 = a.x1 + (b.x1 - a.x1) * e1, y0 = b.y0, y1 = b.y1, start = 0, rtl = false, big = 1, still = true }
+		end
+		if tick and boxes[1] then boxes = { boxes[1] } boxes[1].x0, boxes[1].x1 = -0.2, 1.2 end
+		local boil = p.boil > 0 and floor(t * p.boil) % 64 or 0
+		for i, b in ipairs(boxes) do
+			local open = 1
+			if Tin > 0 or p.stripDelay > 0 then open = outExpo(clamp((t + 0.04 - p.stripDelay - b.start * Tin * (n == 1 and 0 or STAGGER[p.animIn] or p.stagger * 0.92)) / p.stripTime, 0, 1)) end
+			if b.still then open = 1 end
+			if Tout > 0 then local d = min(0.3, Tout) local f = clamp((t - (D - d)) / d, 0, 1) open = open * (1 - f * f * f) end
+			if open > 0.01 then
+				local e = L.em * (0.5 + 0.5 * b.big)
+				local px, py = p.stripPad * e, p.stripPad * e * 0.55
+				local x0, x1, y0, y1 = b.x0 - px, b.x1 + px, b.y0 - py, b.y1 + py
+				if b.rtl then x0 = x1 - (x1 - x0) * open else x1 = x0 + (x1 - x0) * open end
+				local mx, my = (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2
+				if p.stripShape == 1 then y1 = b.y0 - 0.1 * e y0 = y1 - 0.13 * e
+				elseif p.stripShape == 4 then y0 = my - 0.07 * e y1 = my + 0.07 * e end
+				local tilt = (hash(i, 5.3, p.seed) - 0.5) * 2 * p.stripTilt * 7
+				local m = mul(mul(mMove(-mx, -my), mRotZ(tilt)), mMove(mx, my))
+				if textMove then m = mul(m, textMove) end
+				out.strips[#out.strips + 1] = { x0 = x0, y0 = y0, x1 = x1, y1 = y1, e = e, m = m, rtl = b.rtl, open = open, bx0 = b.x0 - px, bx1 = b.x1 + px, kind = p.stripShape, seed = p.seed * 7 + i * 13 + boil * 3.1, alt = (i - 1) % 2 }
+			end
+		end
+	end
+
+	-- typing cursor: solid while it types, then two blinks
+	if p.cursor and (p.animIn == "Typewriter" or p.animOut == "Typewriter") and p.by ~= 3 then
+		local on, at = false, nil
+		if p.animIn == "Typewriter" and t <= Tin + 1.2 then
+			on = t < Tin or floor((t - Tin) / 0.3) % 2 == 1
+			at = lastShown
+		elseif p.animOut == "Typewriter" and t > D - Tout then
+			on, at = true, lastShown
+		end
+		if on then
+			local g = at > 0 and units[at] or units[1]
+			local c = g.letters[#g.letters]
+			local rtl = direction(c.cp) == "R"
+			local side = (at > 0) ~= rtl and 1 or -1
+			local x = c.x + side * (c.w / 2 + 0.06 * L.em)
+			if not at or at == 0 then c = g.letters[1] x = c.x - (rtl and -1 or 1) * (c.w / 2 + 0.02 * L.em) end
+			local cm = curveMatrix(p, L, c)
+			if textMove then cm = cm and mul(cm, textMove) or textMove end
+			out.items[#out.items + 1] = {
+				rect = { x - 0.03 * L.em, c.y - 0.12 * L.em, x + 0.03 * L.em, c.y + c.cap + 0.08 * L.em },
+				post = cm, a = 1, fill = 1, line = 0, bx = 0, by = 0, ink = 0, dis = 0,
+			}
+		end
+	end
+	return out
+end
+
+------------------------------------------------------------------------------
+-- GPU looks
+------------------------------------------------------------------------------
+LookParams = [[
+	float fill[4];
+	float gradA[4];
+	float gradB[4];
+	float stroke[4];
+	float box[4];
+	float grad[4];
+	float sweep[4];
+	float sweepDir[4];
+	float rough[4];
+	float misc[4];
+	float glitch[4];
+	float wear[4];
+	float mis[4];
+	float misCol[4];
+	float acc[4];
+	float up[4];
+	float down[4];
+	float depth[4];
+	float depCol[4];
+	int size[2];
+]]
+
+LookKernel = [[
+__DEVICE__ inline float st_hash(float x, float y, float z)
+{
+	float a = x * 0.1031f; float b = y * 0.1030f; float c = z * 0.0973f + 0.5f * x * 0.0137f;
+	a = a - _floor(a); b = b - _floor(b); c = c - _floor(c);
+	float d = a * (b + 33.33f) + b * (c + 33.33f) + c * (a + 33.33f);
+	a += d; b += d; c += d;
+	float r = (a + b) * c;
+	return r - _floor(r);
+}
+
+__DEVICE__ inline float st_noise(float x, float y, float z)
+{
+	float ix = _floor(x); float iy = _floor(y);
+	float fx = x - ix; float fy = y - iy;
+	fx = fx * fx * (3.0f - 2.0f * fx); fy = fy * fy * (3.0f - 2.0f * fy);
+	float a = st_hash(ix, iy, z); float b = st_hash(ix + 1.0f, iy, z);
+	float c = st_hash(ix, iy + 1.0f, z); float d = st_hash(ix + 1.0f, iy + 1.0f, z);
+	return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+}
+
+__DEVICE__ inline float st_step(float a, float b, float x)
+{
+	float t = _clampf((x - a) / (b - a), 0.0f, 1.0f);
+	return t * t * (3.0f - 2.0f * t);
+}
+
+__DEVICE__ inline float st_keep(float4 f, float n)
+{
+	// f.x = how much is dissolved, f.y = how wet the ink is, both times alpha
+	float a = f.w;
+	if (a < 0.0005f) return 0.0f;
+	float dis = f.x / a;
+	float wet = f.y / a;
+	if (wet > 0.001f) {
+		float cut = 0.12f + 0.38f * wet + (n - 0.5f) * 0.5f * wet;
+		float hard = st_step(cut - 0.08f, cut + 0.08f, a);
+		a = a + (hard - a) * _clampf(wet * 6.0f, 0.0f, 1.0f);
+	}
+	if (dis > 0.001f) a *= 1.0f - st_step(-0.06f, 0.06f, dis * 1.12f - 0.06f - n);
+	return a;
+}
+
+__KERNEL__ void LookKernel(__CONSTANTREF__ LookParams *params, __TEXTURE2D__ fillTex, __TEXTURE2D__ lineTex, __TEXTURE2D_WRITE__ dst)
+{
+	DEFINE_KERNEL_ITERATORS_XY(x, y)
+	if (x < params->size[0] && y < params->size[1])
+	{
+		float w = (float)params->size[0];
+		float h = (float)params->size[1];
+		float px = (float)x + 0.5f;
+		float py = (float)y + 0.5f;
+
+		float sx = px; float sy = py;
+
+		// glitch: slices jump sideways
+		float split = 0.0f;
+		if (params->glitch[0] > 0.0f) {
+			float band = _floor(py / params->glitch[2]);
+			float r = st_hash(band, params->glitch[1], 3.0f);
+			if (r > 0.55f) sx += (st_hash(band, params->glitch[1], 8.0f) - 0.5f) * params->glitch[3] * 4.0f * params->glitch[0];
+			split = params->glitch[3] * params->glitch[0];
+		}
+
+		float dcell = params->misc[3];
+		float dn = 0.65f * st_noise(px / dcell, py / dcell, 2.0f) + 0.35f * st_noise(px / dcell * 3.1f, py / dcell * 3.1f, 4.0f);
+		dn = _clampf((dn - 0.18f) / 0.64f, 0.0f, 1.0f);
+
+		// rough edges: average a small circle, then cut it at a wandering level.
+		// That rounds the corners and gives the soft, torn paper outline.
+		float amt = params->rough[0];
+		float cell = params->rough[1];
+		float seed = params->rough[2];
+		float rad = params->rough[3];
+		float4 f; float4 l;
+		if (amt > 0.0f) {
+			float n1 = st_noise(px / cell, py / cell, seed);
+			float n2 = st_noise(px / cell + 57.0f, py / cell + 31.0f, seed + 9.0f);
+			sx += (n1 - 0.5f) * rad * amt * 1.6f;
+			sy += (n2 - 0.5f) * rad * amt * 1.6f;
+			float n3 = 0.65f * st_noise(px / cell * 1.9f + 13.0f, py / cell * 1.9f, seed + 21.0f) + 0.35f * st_noise(px / cell * 4.3f, py / cell * 4.3f + 7.0f, seed + 33.0f);
+			float cut = 0.5f + (n3 - 0.5f) * 0.9f * _fminf(amt, 1.0f);
+			float soft = _clampf(0.55f / rad, 0.02f, 0.45f);
+			float4 fs = to_float4(0.0f, 0.0f, 0.0f, 0.0f); float4 ls = fs;
+			f = _tex2DVecN(fillTex, sx / w, sy / h, 15);
+			l = _tex2DVecN(lineTex, sx / w, sy / h, 15);
+			float4 fm = f; float4 lm = l;
+			for (int i = 0; i < 16; i++) {
+				float a = (float)i * 2.399963f;
+				float r = rad * _sqrtf(((float)i + 0.5f) / 16.0f);
+				float tx = (sx + _cosf(a) * r) / w;
+				float ty = (sy + _sinf(a) * r) / h;
+				float4 q = _tex2DVecN(fillTex, tx, ty, 15);
+				fs.w += q.w * 0.0625f;
+				if (q.w > fm.w) fm = q;
+				q = _tex2DVecN(lineTex, tx, ty, 15);
+				ls.w += q.w * 0.0625f;
+				if (q.w > lm.w) lm = q;
+			}
+			float kf = fm.w > 0.0005f ? st_step(cut - soft, cut + soft, fs.w / fm.w) : 0.0f;
+			float kl = lm.w > 0.0005f ? st_step(cut - soft, cut + soft, ls.w / lm.w) : 0.0f;
+			f = to_float4(fm.x * kf, fm.y * kf, fm.z * kf, fm.w * kf);
+			l = to_float4(lm.x * kl, lm.y * kl, lm.z * kl, lm.w * kl);
+		} else {
+			f = _tex2DVecN(fillTex, sx / w, sy / h, 15);
+			l = _tex2DVecN(lineTex, sx / w, sy / h, 15);
+		}
+		float fa = st_keep(f, dn) * params->misc[0];
+		float lineMix = l.w > 0.0005f ? l.z / l.w : 0.0f;
+		float la = st_keep(l, dn);
+
+		// worn print: the ink is missing in patches, scratches and specks
+		float inkOn = 1.0f;
+		if (params->wear[0] > 0.0f) {
+			float wc = params->wear[1];
+			float ws = params->wear[2];
+			float big = st_noise(px / wc, py / wc, ws + 41.0f);
+			float mid = st_noise(px / wc * 3.7f, py / wc * 3.7f, ws + 47.0f);
+			float fine = st_noise(px / wc * 15.0f, py / wc * 15.0f, ws + 53.0f);
+			float scratch = st_noise(px / wc * 0.8f + py / wc * 0.5f, (py - px * 0.35f) / wc * 26.0f, ws + 59.0f);
+			float wn = 0.30f * big + 0.26f * mid + 0.30f * fine + 0.14f * scratch;
+			float lim = 0.18f + 0.36f * _fminf(params->wear[0], 1.0f);
+			inkOn = st_step(lim - 0.035f, lim + 0.035f, wn);
+			fa *= inkOn;
+			la *= inkOn;
+		}
+
+		// fill colour
+		float3 col = to_float3(params->fill[0], params->fill[1], params->fill[2]);
+		float bw = _fmaxf(params->box[2] - params->box[0], 1.0f);
+		float bh = _fmaxf(params->box[3] - params->box[1], 1.0f);
+		float cx = px - 0.5f * (params->box[0] + params->box[2]);
+		float cy = py - 0.5f * (params->box[1] + params->box[3]);
+		if (params->grad[0] > 0.5f) {
+			float reach = _fabs(params->grad[1]) * bw + _fabs(params->grad[2]) * bh;
+			float g = (cx * params->grad[1] + cy * params->grad[2]) / _fmaxf(reach, 1.0f) + 0.5f;
+			g = 0.5f * g + params->grad[3];
+			g = g - _floor(g);
+			g = g < 0.5f ? g * 2.0f : 2.0f - g * 2.0f;
+			g = g * g * (3.0f - 2.0f * g);
+			col = to_float3(params->gradA[0] + (params->gradB[0] - params->gradA[0]) * g,
+				params->gradA[1] + (params->gradB[1] - params->gradA[1]) * g,
+				params->gradA[2] + (params->gradB[2] - params->gradA[2]) * g);
+		}
+
+		// key words, gains and losses have their own colours
+		float code = f.w > 0.0005f ? f.z / f.w : 0.0f;
+		if (code > 0.84f) col = to_float3(params->acc[0], params->acc[1], params->acc[2]);
+		else if (code > 0.5f) col = to_float3(params->down[0], params->down[1], params->down[2]);
+		else if (code > 0.17f) col = to_float3(params->up[0], params->up[1], params->up[2]);
+
+		// light sweep: sweep = strength, place, half width, softness (pixels)
+		if (params->sweep[0] > 0.0f) {
+			float d = _fabs(cx * params->sweepDir[0] + cy * params->sweepDir[1] - params->sweep[1]);
+			float s = 1.0f - st_step(params->sweep[2] * (1.0f - params->sweep[3]), params->sweep[2] + 1.0f, d);
+			s *= params->sweep[0];
+			col = to_float3(col.x + (1.0f - col.x) * s, col.y + (1.0f - col.y) * s, col.z + (1.0f - col.z) * s);
+		}
+
+		float3 lc = to_float3(params->stroke[0] + (col.x - params->stroke[0]) * lineMix,
+			params->stroke[1] + (col.y - params->stroke[1]) * lineMix,
+			params->stroke[2] + (col.z - params->stroke[2]) * lineMix);
+
+		float4 o;
+		o.x = col.x * fa + lc.x * la * (1.0f - fa);
+		o.y = col.y * fa + lc.y * la * (1.0f - fa);
+		o.z = col.z * fa + lc.z * la * (1.0f - fa);
+		o.w = fa + la * (1.0f - fa);
+
+		// second colour printed out of place, underneath
+		if (params->mis[2] > 0.0f) {
+			float ma = _tex2DVecN(fillTex, (sx - params->mis[0]) / w, (sy - params->mis[1]) / h, 15).w;
+			ma *= params->mis[2] * params->misc[0] * (0.35f + 0.65f * inkOn) * (1.0f - o.w);
+			o.x += params->misCol[0] * ma;
+			o.y += params->misCol[1] * ma;
+			o.z += params->misCol[2] * ma;
+			o.w += ma;
+		}
+
+		// solid depth: the letters pushed back along a line
+		if (params->depth[2] > 0.0f && o.w < 0.999f) {
+			float da = 0.0f;
+			int n = (int)params->depth[2];
+			for (int i = 1; i <= n; i++) {
+				float q = (float)i / (float)n;
+				float tx = (sx - params->depth[0] * q) / w;
+				float ty = (sy - params->depth[1] * q) / h;
+				float a = _fmaxf(_tex2DVecN(fillTex, tx, ty, 15).w * params->misc[0], _tex2DVecN(lineTex, tx, ty, 15).w);
+				if (a > da) da = a;
+			}
+			da *= 1.0f - o.w;
+			o.x += params->depCol[0] * da;
+			o.y += params->depCol[1] * da;
+			o.z += params->depCol[2] * da;
+			o.w += da;
+		}
+
+		// colour split of the glitch
+		if (split > 0.0f) {
+			float4 fr = _tex2DVecN(fillTex, (sx + split) / w, sy / h, 15);
+			float4 fb = _tex2DVecN(fillTex, (sx - split) / w, sy / h, 15);
+			float ar = fr.w * params->misc[0]; float ab = fb.w * params->misc[0];
+			o.x = o.x * 0.999f + col.x * 0.0f;
+			o.x = _fmaxf(o.x * fa, _fmaxf(ar, 0.0f) * _fmaxf(col.x, 0.75f));
+			o.z = _fmaxf(o.z * fa, _fmaxf(ab, 0.0f) * _fmaxf(col.z, 0.75f));
+			o.w = _fmaxf(o.w, _fmaxf(ar, ab));
+		}
+
+		// film grain inside the letters
+		if (params->misc[1] > 0.0f) {
+			float gr = st_hash((float)x, (float)y, params->misc[2]) - 0.5f;
+			float k = 1.0f + gr * 1.6f * params->misc[1] - 0.25f * params->misc[1];
+			o.x *= k; o.y *= k; o.z *= k;
+		}
+		_tex2DVec4Write(dst, x, y, o);
+	}
+}
+]]
+
+SoftParams = [[
+	float dir[4];
+	int size[2];
+]]
+
+SoftKernel = [[
+__KERNEL__ void SoftKernel(__CONSTANTREF__ SoftParams *params, __TEXTURE2D__ src, __TEXTURE2D_WRITE__ dst)
+{
+	DEFINE_KERNEL_ITERATORS_XY(x, y)
+	if (x < params->size[0] && y < params->size[1])
+	{
+		float px = ((float)x + 0.5f) / (float)params->size[0];
+		float py = ((float)y + 0.5f) / (float)params->size[1];
+		float sigma = params->dir[2];
+		float4 c = _tex2DVecN(src, px, py, 15);
+		if (sigma > 0.05f) {
+			int reach = (int)(sigma * 3.0f + 1.0f);
+			float sum = 1.0f;
+			for (int i = 1; i <= reach; i++) {
+				float d = (float)i;
+				float k = _expf(-0.5f * d * d / (sigma * sigma));
+				float4 a = _tex2DVecN(src, px + params->dir[0] * d, py + params->dir[1] * d, 15);
+				float4 b = _tex2DVecN(src, px - params->dir[0] * d, py - params->dir[1] * d, 15);
+				c.x += (a.x + b.x) * k; c.y += (a.y + b.y) * k; c.z += (a.z + b.z) * k; c.w += (a.w + b.w) * k;
+				sum += 2.0f * k;
+			}
+			c.x /= sum; c.y /= sum; c.z /= sum; c.w /= sum;
+		}
+		_tex2DVec4Write(dst, x, y, c);
+	}
+}
+]]
+
+MixParams = [[
+	float shadow[4];
+	float offset[4];
+	float glow[4];
+	int size[2];
+]]
+
+MixKernel = [[
+__KERNEL__ void MixKernel(__CONSTANTREF__ MixParams *params, __TEXTURE2D__ textTex, __TEXTURE2D__ glowTex, __TEXTURE2D__ shadeTex, __TEXTURE2D_WRITE__ dst)
+{
+	DEFINE_KERNEL_ITERATORS_XY(x, y)
+	if (x < params->size[0] && y < params->size[1])
+	{
+		float w = (float)params->size[0];
+		float h = (float)params->size[1];
+		float px = ((float)x + 0.5f) / w;
+		float py = ((float)y + 0.5f) / h;
+		float4 c = _tex2DVecN(textTex, px, py, 15);
+		if (params->glow[0] > 0.0f) {
+			float4 g = _tex2DVecN(glowTex, px, py, 15);
+			float k = params->glow[0];
+			float ga = _clampf(g.w * k, 0.0f, 1.0f);
+			c.x = c.x + g.x * k * (1.0f - 0.6f * c.w);
+			c.y = c.y + g.y * k * (1.0f - 0.6f * c.w);
+			c.z = c.z + g.z * k * (1.0f - 0.6f * c.w);
+			c.w = c.w + ga * (1.0f - c.w);
+		}
+		if (params->shadow[3] > 0.0f) {
+			float sa = _tex2DVecN(shadeTex, px - params->offset[0] / w, py - params->offset[1] / h, 15).w * params->shadow[3];
+			sa = _clampf(sa, 0.0f, 1.0f) * (1.0f - c.w);
+			c.x += params->shadow[0] * sa;
+			c.y += params->shadow[1] * sa;
+			c.z += params->shadow[2] * sa;
+			c.w += sa;
+		}
+		_tex2DVec4Write(dst, x, y, c);
+	}
+}
+]]
+
+BackParams = [[
+	float paper[4];
+	float paper2[4];
+	float rim[4];
+	float row[4];
+	float tex[4];
+	float shade[4];
+	int size[2];
+]]
+
+-- puts the paper strips and the running rows behind the finished text
+BackKernel = [[
+__DEVICE__ inline float bk_hash(float x, float y, float z)
+{
+	float a = x * 0.1031f; float b = y * 0.1030f; float c = z * 0.0973f + 0.5f * x * 0.0137f;
+	a = a - _floor(a); b = b - _floor(b); c = c - _floor(c);
+	float d = a * (b + 33.33f) + b * (c + 33.33f) + c * (a + 33.33f);
+	a += d; b += d; c += d;
+	float r = (a + b) * c;
+	return r - _floor(r);
+}
+
+__DEVICE__ inline float bk_noise(float x, float y, float z)
+{
+	float ix = _floor(x); float iy = _floor(y);
+	float fx = x - ix; float fy = y - iy;
+	fx = fx * fx * (3.0f - 2.0f * fx); fy = fy * fy * (3.0f - 2.0f * fy);
+	float a = bk_hash(ix, iy, z); float b = bk_hash(ix + 1.0f, iy, z);
+	float c = bk_hash(ix, iy + 1.0f, z); float d = bk_hash(ix + 1.0f, iy + 1.0f, z);
+	return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy;
+}
+
+__KERNEL__ void BackKernel(__CONSTANTREF__ BackParams *params, __TEXTURE2D__ textTex, __TEXTURE2D__ stripTex, __TEXTURE2D__ rowTex, __TEXTURE2D__ shadeTex, __TEXTURE2D_WRITE__ dst)
+{
+	DEFINE_KERNEL_ITERATORS_XY(x, y)
+	if (x < params->size[0] && y < params->size[1])
+	{
+		float w = (float)params->size[0];
+		float h = (float)params->size[1];
+		float fx = (float)x + 0.5f;
+		float fy = (float)y + 0.5f;
+		float4 o = _tex2DVecN(textTex, fx / w, fy / h, 15);
+		float4 s = _tex2DVecN(stripTex, fx / w, fy / h, 15);
+		if (s.w > 0.0005f) {
+			// s.x = which paper, s.z = torn rim, both times alpha
+			float alt = _clampf(s.x / s.w, 0.0f, 1.0f);
+			float rim = _clampf(s.z / s.w, 0.0f, 1.0f);
+			float c = params->tex[1];
+			float blot = bk_noise(fx / c, fy / c, params->tex[2]) - 0.5f;
+			float fib = bk_noise(fx / c * 9.0f, fy / c * 3.0f, params->tex[2] + 5.0f) + bk_noise(fx / c * 4.0f, fy / c * 14.0f, params->tex[2] + 9.0f) - 1.0f;
+			float grit = bk_hash((float)x, (float)y, params->tex[2] + 13.0f) - 0.5f;
+			float fold = _fabs(bk_noise(fx / c * 0.55f, fy / c * 0.55f, params->tex[2] + 17.0f) - 0.5f);
+			fold = _clampf(1.0f - fold * 45.0f, 0.0f, 1.0f);
+			float k = 1.0f + params->tex[0] * (0.26f * blot + 0.07f * fib + 0.16f * grit - 0.07f * fold);
+			float3 p;
+			p.x = params->paper[0] + (params->paper2[0] - params->paper[0]) * alt;
+			p.y = params->paper[1] + (params->paper2[1] - params->paper[1]) * alt;
+			p.z = params->paper[2] + (params->paper2[2] - params->paper[2]) * alt;
+			p.x += (params->rim[0] - p.x) * rim;
+			p.y += (params->rim[1] - p.y) * rim;
+			p.z += (params->rim[2] - p.z) * rim;
+			// tex[3]: 1 = drawn over the text, 2 = the text is cut out of the paper
+			float a = s.w * params->paper[3];
+			if (params->tex[3] > 1.5f) {
+				a *= 1.0f - o.w;
+				o = to_float4(0.0f, 0.0f, 0.0f, 0.0f);
+			} else if (params->tex[3] > 0.5f) {
+				o = to_float4(o.x * (1.0f - a), o.y * (1.0f - a), o.z * (1.0f - a), o.w * (1.0f - a));
+			} else a *= 1.0f - o.w;
+			o.x += _clampf(p.x * k, 0.0f, 1.0f) * a;
+			o.y += _clampf(p.y * k, 0.0f, 1.0f) * a;
+			o.z += _clampf(p.z * k, 0.0f, 1.0f) * a;
+			o.w += a;
+		}
+		else if (params->tex[3] > 1.5f) o = to_float4(0.0f, 0.0f, 0.0f, 0.0f);
+		float r = _tex2DVecN(rowTex, fx / w, fy / h, 15).w * params->row[3];
+		if (params->shade[2] > 0.0f) {
+			float d = _tex2DVecN(shadeTex, (fx - params->shade[0]) / w, (fy - params->shade[1]) / h, 15).w * params->shade[2] * (1.0f - o.w);
+			o.w += d;
+		}
+		r *= 1.0f - o.w;
+		o.x += params->row[0] * r;
+		o.y += params->row[1] * r;
+		o.z += params->row[2] * r;
+		o.w += r;
+		_tex2DVec4Write(dst, x, y, o);
+	}
+}
+]]
+
+------------------------------------------------------------------------------
+-- controls
+------------------------------------------------------------------------------
+In = {}
+
+local function add(self, id, name, attrs)
+	In[id] = self:AddInput(name, id, attrs)
+end
+local function slider(self, id, name, def, lo, hi, extra)
+	local a = { LINKID_DataType = "Number", INPID_InputControl = "SliderControl", INP_Default = def, INP_MinScale = lo, INP_MaxScale = hi }
+	if extra then for k, v in pairs(extra) do a[k] = v end end
+	add(self, id, name, a)
+end
+local function check(self, id, name, def)
+	add(self, id, name, { LINKID_DataType = "Number", INPID_InputControl = "CheckboxControl", INP_Integer = true, INP_Default = def })
+end
+local function combo(self, id, name, def, items)
+	local a = { LINKID_DataType = "Number", INPID_InputControl = "ComboControl", INP_Integer = true, INP_Default = def }
+	for _, it in ipairs(items) do a[#a + 1] = { CCS_AddString = it } end
+	add(self, id, name, a)
+end
+local function color(self, id, name, grp, r, g, b)
+	for i, ch in ipairs({ { "R", r }, { "G", g }, { "B", b } }) do
+		add(self, id .. ch[1], i == 1 and name or (name .. " " .. ch[1]), {
+			LINKID_DataType = "Number", INPID_InputControl = "ColorControl", INP_MinScale = 0, INP_MaxScale = 1, INP_Default = ch[2],
+			ICS_Name = name, CLRC_ShowWheel = false, IC_ControlGroup = grp, IC_ControlID = i - 1,
+		})
+	end
+end
+
+function Create()
+	add(self, "StyledText", "Text", { LINKID_DataType = "Text", INPID_InputControl = "TextEditControl", TEC_Lines = 3, INPS_DefaultText = "Your Text" })
+	add(self, "Font", "Font", { LINKID_DataType = "Text", INPID_InputControl = "FontFileControl", IC_ControlGroup = 2, IC_ControlID = 0, INP_Level = 1, INP_DoNotifyChanged = true })
+	add(self, "Style", "Style", { LINKID_DataType = "Text", INPID_InputControl = "FontFileControl", IC_ControlGroup = 2, IC_ControlID = 1, INP_Level = 1, INP_DoNotifyChanged = true })
+	slider(self, "Size", "Size", 0.12, 0, 0.5)
+	add(self, "Center", "Position", { LINKID_DataType = "Point", INPID_InputControl = "OffsetControl", INPID_PreviewControl = "CrosshairControl", INP_DefaultX = 0.5, INP_DefaultY = 0.5 })
+	color(self, "Color", "Color", 3, 1, 1, 1)
+	combo(self, "InAnim", "In Animation", 2, ANIMS)
+	combo(self, "OutAnim", "Out Animation", 1, ANIMS)
+
+	self:BeginControlNest("Animation Controls", "NestAnim", true, {})
+	slider(self, "InTime", "In Time (seconds)", 0.9, 0.1, 3, { INP_MinAllowed = 0.02 })
+	slider(self, "OutTime", "Out Time (seconds)", 0.6, 0.1, 3, { INP_MinAllowed = 0.02 })
+	combo(self, "By", "Animate By", 0, { "Letters", "Words", "Lines", "Everything" })
+	combo(self, "Order", "In Order", 0, { "Forward", "Reverse", "From Center", "From Edges", "Random" })
+	combo(self, "OrderOut", "Out Order", 0, { "Forward", "Reverse", "From Center", "From Edges", "Random", "Same as In" })
+	combo(self, "From", "Enter From", 1, { "Up", "Down", "Left", "Right" })
+	combo(self, "To", "Exit To", 0, { "Up", "Down", "Left", "Right" })
+	combo(self, "Look", "Frame Look", 0, { "Smooth", "Film (24)", "Choppy (12)", "Very Choppy (8)" })
+	slider(self, "Distance", "Travel Distance", 1, 0, 4, { INP_MinAllowed = 0 })
+	slider(self, "Stagger", "Stagger", 0.6, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1 })
+	slider(self, "Seed", "Random Seed", 1, 1, 100, { INP_Integer = true })
+	check(self, "Cursor", "Typewriter Cursor", 1)
+	self:EndControlNest()
+
+	self:BeginControlNest("Key Words", "NestKey", false, {})
+	color(self, "Acc", "Key Word Color", 12, 1, 0.82, 0.1)
+	add(self, "AccFont", "Key Word Font", { LINKID_DataType = "Text", INPID_InputControl = "FontFileControl", IC_ControlGroup = 13, IC_ControlID = 0, INP_Level = 1, INP_DoNotifyChanged = true })
+	add(self, "AccStyle", "Key Word Style", { LINKID_DataType = "Text", INPID_InputControl = "FontFileControl", IC_ControlGroup = 13, IC_ControlID = 1, INP_Level = 1, INP_DoNotifyChanged = true })
+	slider(self, "AccSize", "Key Word Size", 1, 0.3, 3, { INP_MinAllowed = 0.05 })
+	slider(self, "SmallSize", "Small Word Size", 0.55, 0.2, 1, { INP_MinAllowed = 0.05 })
+	check(self, "Signs", "Color + and - Numbers", 0)
+	color(self, "Up", "Plus Color", 14, 0.1, 0.8, 0.45)
+	color(self, "Down", "Minus Color", 15, 0.95, 0.22, 0.25)
+	self:EndControlNest()
+
+	self:BeginControlNest("Captions", "NestCap", false, {})
+	slider(self, "PageWords", "Words at a Time (0 = all)", 0, 0, 10, { INP_Integer = true, INP_MinAllowed = 0 })
+	combo(self, "CapMode", "Spoken Word", 0, { "Off", "Color It", "Box Behind It", "Light Up", "Appear" })
+	slider(self, "CapPop", "Spoken Word Pop", 0.08, 0, 0.5)
+	add(self, "WordTimes", "Word Times (seconds)", { LINKID_DataType = "Text", INPID_InputControl = "TextEditControl", TEC_Lines = 1, INPS_DefaultText = "" })
+	self:EndControlNest()
+
+	self:BeginControlNest("Numbers", "NestNum", false, {})
+	combo(self, "Count", "Numbers", 0, { "Still", "Count Up", "Rolling Digits" })
+	slider(self, "CountFrom", "Start From", 0, 0, 1000)
+	slider(self, "CountTime", "Count Time (seconds)", 1.3, 0.2, 5, { INP_MinAllowed = 0.1 })
+	slider(self, "Ticker", "Ticker Speed", 0, -5, 5)
+	self:EndControlNest()
+
+	self:BeginControlNest("Text Spacing", "NestSpace", false, {})
+	slider(self, "LetterSpace", "Letter Spacing", 0, -0.2, 1)
+	slider(self, "WordSpace", "Word Spacing", 0, -0.3, 2)
+	slider(self, "LineSpace", "Line Spacing", 0.9, 0.3, 2)
+	combo(self, "Align", "Align", 1, { "Left", "Center", "Right" })
+	self:EndControlNest()
+
+	self:BeginControlNest("Poster", "NestPoster", false, {})
+	combo(self, "Fit", "Fill the Block", 0, { "Off", "Scale Lines", "Stretch Lines" })
+	slider(self, "Tall", "Letter Height", 1, 0.3, 3, { INP_MinAllowed = 0.05 })
+	slider(self, "Slant", "Slant", 0, -1, 1)
+	slider(self, "Angle", "Angle", 0, -45, 45)
+	slider(self, "Stretch", "Stretch Letters", 0, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1.5 })
+	slider(self, "StretchSpeed", "Stretch Speed", 0.6, 0, 3)
+	slider(self, "Rows", "Rows Behind", 0, 0, 5, { INP_Integer = true, INP_MinAllowed = 0, INP_MaxAllowed = 8 })
+	combo(self, "RowStyle", "Row Style", 0, { "Outline", "Solid" })
+	slider(self, "RowGap", "Row Spacing", 0.25, -0.2, 1.5)
+	slider(self, "RowSpeed", "Row Speed", 1, -5, 5)
+	slider(self, "RowOp", "Row Opacity", 1, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1 })
+	color(self, "Row", "Row Color", 8, 1, 1, 1)
+	self:EndControlNest()
+
+	self:BeginControlNest("Paper Strips", "NestStrip", false, {})
+	combo(self, "Strip", "Strips", 0, { "Off", "Behind Lines", "Behind Words", "Behind Everything", "Key Words" })
+	combo(self, "StripShape", "Strip Shape", 0, { "Block", "Underline", "Pill", "Hand Circle", "Cross Out", "Black Out" })
+	check(self, "StripCut", "Cut the Text Out", 0)
+	slider(self, "StripDelay", "Strip Delay (seconds)", 0, 0, 3, { INP_MinAllowed = 0 })
+	slider(self, "StripTime", "Strip Speed (seconds)", 0.28, 0.05, 2, { INP_MinAllowed = 0.03 })
+	color(self, "Paper", "Paper Color", 9, 0.93, 0.89, 0.8)
+	color(self, "PaperB", "Second Color", 10, 0.93, 0.89, 0.8)
+	slider(self, "StripPad", "Strip Margin", 0.3, 0, 1.5)
+	slider(self, "StripTear", "Torn Edge", 0.5, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "StripTilt", "Uneven Angle", 0.2, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "StripTex", "Paper Texture", 0.6, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "StripShade", "Paper Shadow", 0.4, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1 })
+	slider(self, "StripBoil", "Paper Movement (fps)", 0, 0, 12, { INP_MinAllowed = 0 })
+	slider(self, "StripOp", "Paper Opacity", 1, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1 })
+	self:EndControlNest()
+
+	self:BeginControlNest("Print and Stamp", "NestPrint", false, {})
+	slider(self, "Wear", "Worn Ink", 0, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1 })
+	slider(self, "WearScale", "Worn Ink Scale", 0.4, 0.05, 2, { INP_MinAllowed = 0.02 })
+	slider(self, "Misprint", "Misprint", 0, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "MisAngle", "Misprint Angle", -35, -180, 180)
+	color(self, "Mis", "Misprint Color", 11, 0.9, 0.2, 0.15)
+	combo(self, "Frame", "Frame", 0, { "Off", "Box", "Double Box" })
+	slider(self, "FrameW", "Frame Width", 0.3, 0.02, 1, { INP_MinAllowed = 0.01 })
+	slider(self, "FramePad", "Frame Margin", 0.35, 0, 1.5)
+	self:EndControlNest()
+
+	self:BeginControlNest("Size Helpers", "NestTall", false, {})
+	slider(self, "TallBoost", "Size in Vertical Video", 1, 0.5, 3, { INP_MinAllowed = 0.1 })
+	check(self, "KeepIn", "Shrink Text That Is Too Wide", 0)
+	self:EndControlNest()
+
+	self:BeginControlNest("Wiggle", "NestWiggle", false, {})
+	slider(self, "WAmount", "Letter Wiggle", 0, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "WSpeed", "Letter Wiggle Speed", 6, 0, 20, { INP_MinAllowed = 0 })
+	slider(self, "TAmount", "Text Wiggle", 0, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "TSpeed", "Text Wiggle Speed", 3, 0, 20, { INP_MinAllowed = 0 })
+	slider(self, "SlowZoom", "Slow Zoom", 0, -1, 1)
+	slider(self, "SlowSpread", "Slow Spread", 0, -1, 1)
+	self:EndControlNest()
+
+	self:BeginControlNest("Curve", "NestCurve", false, {})
+	combo(self, "CurveStyle", "Curve Style", 0, { "Circle", "Bulge", "Arch", "Wave" })
+	slider(self, "Curve", "Curve", 0, -1, 1)
+	slider(self, "CurveY", "Curve Offset", 0, -0.5, 0.5)
+	self:EndControlNest()
+
+	self:BeginControlNest("Stroke", "NestStroke", false, {})
+	slider(self, "StrokeW", "Stroke Width", 0, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "FillOp", "Text Fill", 1, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1 })
+	color(self, "Stroke", "Stroke Color", 4, 0, 0, 0)
+	self:EndControlNest()
+
+	self:BeginControlNest("Solid Depth", "NestDepth", false, {})
+	slider(self, "Depth", "Depth", 0, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "DepthAngle", "Depth Angle", -60, -180, 180)
+	color(self, "Dep", "Depth Color", 16, 0.05, 0.05, 0.06)
+	self:EndControlNest()
+
+	self:BeginControlNest("Drop Shadow", "NestShadow", false, {})
+	slider(self, "ShOp", "Shadow Opacity", 0, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1 })
+	slider(self, "ShSoft", "Shadow Softness", 0.3, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "ShDist", "Shadow Distance", 0.08, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "ShAngle", "Shadow Angle", -45, -180, 180)
+	color(self, "Shadow", "Shadow Color", 5, 0, 0, 0)
+	self:EndControlNest()
+
+	self:BeginControlNest("Blur and Glow", "NestGlow", false, {})
+	slider(self, "Blur", "Blur", 0, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "GlowR", "Glow Size", 0.4, 0, 2, { INP_MinAllowed = 0 })
+	slider(self, "Glow", "Glow", 0, 0, 3, { INP_MinAllowed = 0 })
+	self:EndControlNest()
+
+	self:BeginControlNest("Light Sweep", "NestSweep", false, {})
+	slider(self, "Shine", "Shine", 0, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1 })
+	slider(self, "ShineSpeed", "Shine Speed", 0.6, 0, 3, { INP_MinAllowed = 0 })
+	slider(self, "ShineW", "Shine Width", 0.5, 0.02, 3, { INP_MinAllowed = 0.01 })
+	slider(self, "ShineSoft", "Shine Softness", 0.7, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1 })
+	slider(self, "ShineAngle", "Shine Angle", 20, -90, 90)
+	self:EndControlNest()
+
+	self:BeginControlNest("Gradient", "NestGrad", false, {})
+	check(self, "GradOn", "Gradient On", 0)
+	color(self, "GradA", "Gradient Color 1", 6, 0.16, 0.52, 1)
+	color(self, "GradB", "Gradient Color 2", 7, 1, 0.93, 0.2)
+	slider(self, "GradAngle", "Gradient Angle", 0, -180, 180)
+	slider(self, "GradSpeed", "Gradient Flow", 0.2, -2, 2)
+	slider(self, "GradSpin", "Gradient Spin", 0, -360, 360)
+	self:EndControlNest()
+
+	self:BeginControlNest("Texture", "NestTex", false, {})
+	slider(self, "Grain", "Grain", 0, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "Rough", "Edge Roughness", 0, 0, 1, { INP_MinAllowed = 0 })
+	slider(self, "RoughScale", "Roughness Scale", 0.25, 0.03, 1, { INP_MinAllowed = 0.01 })
+	slider(self, "RoughSpeed", "Roughness Speed", 8, 0, 30, { INP_MinAllowed = 0 })
+	self:EndControlNest()
+
+	-- the Edit page title fills these in with the length of the clip
+	self:BeginControlNest("Clip Timing", "NestClip", false, {})
+	slider(self, "ClipStart", "Clip Start", 0, 0, 1000)
+	slider(self, "ClipEnd", "Clip End", 0, 0, 1000)
+	self:EndControlNest()
+end
+
+function NotifyChanged(inp, param, time)
+	if inp == In.Font and (param == nil or param.Value == nil or param.Value == "") then
+		In.Font:SetSource(Text("Helvetica Neue"), time)
+	elseif inp == In.Style and (param == nil or param.Value == nil or param.Value == "") then
+		In.Style:SetSource(Text("Bold"), time)
+	end
+end
+
+------------------------------------------------------------------------------
+-- drawing
+------------------------------------------------------------------------------
+-- measured in Resolve 21: a softness of 10 blurs with a sigma of about 6 pixels
+local SOFT = 0.5 / 0.6
+
+local function readParams(self, req)
+	local function v(id) return In[id]:GetValue(req).Value end
+	local W, H = Width, Height
+	local p = { W = W, H = H }
+	p.text = v("StyledText") or ""
+	p.font, p.style = v("Font"), v("Style")
+	p.size = v("Size")
+	local c = In.Center:GetValue(req)
+	if H > W then p.size = p.size * v("TallBoost") end
+	p.keep, p.fullText = v("KeepIn") > 0.5, p.text
+	p.cx, p.cy = c.X, c.Y * (H * YAspect) / (W * XAspect)
+	p.animIn, p.animOut = ANIMS[floor(v("InAnim") + 0.5) + 1] or "None", ANIMS[floor(v("OutAnim") + 0.5) + 1] or "None"
+	p.tin, p.tout = v("InTime"), v("OutTime")
+	p.by, p.order, p.orderOut = floor(v("By") + 0.5), floor(v("Order") + 0.5), floor(v("OrderOut") + 0.5)
+	p.dirIn, p.dirOut = floor(v("From") + 0.5), floor(v("To") + 0.5)
+	p.look = ({ [0] = 0, 24, 12, 8 })[floor(v("Look") + 0.5)] or 0
+	p.distance, p.stagger, p.seed = v("Distance"), clamp(v("Stagger"), 0, 1), v("Seed")
+	p.cursor = v("Cursor") > 0.5
+	p.letterSpace0, p.wordSpace, p.lineSpace, p.align = v("LetterSpace"), v("WordSpace"), v("LineSpace"), floor(v("Align") + 0.5)
+	p.wAmount, p.wSpeed, p.tAmount, p.tSpeed = v("WAmount"), v("WSpeed"), v("TAmount"), v("TSpeed")
+	p.curveStyle, p.curve, p.curveY = floor(v("CurveStyle") + 0.5), v("Curve"), v("CurveY")
+	if abs(p.curve) < 0.002 then p.curve = 0 end
+
+	p.accSize, p.smallSize, p.signs = max(v("AccSize"), 0.05), max(v("SmallSize"), 0.05), v("Signs") > 0.5
+	p.cap, p.capPop, p.pageWords = floor(v("CapMode") + 0.5), v("CapPop"), floor(v("PageWords") + 0.5)
+	p.count, p.countFrom, p.countTime, p.ticker = floor(v("Count") + 0.5), v("CountFrom"), max(v("CountTime"), 0.1), v("Ticker")
+	p.slowZoom, p.slowSpread = v("SlowZoom"), v("SlowSpread")
+	p.stripShape, p.stripDelay, p.stripTime = floor(v("StripShape") + 0.5), v("StripDelay"), max(v("StripTime"), 0.03)
+	p.fit, p.tall, p.slant, p.angle = floor(v("Fit") + 0.5), max(v("Tall"), 0.05), v("Slant"), v("Angle")
+	p.stretch, p.stretchSpeed = v("Stretch"), v("StretchSpeed")
+	p.rows, p.rowGap, p.rowSpeed = floor(v("Rows") + 0.5), v("RowGap"), v("RowSpeed")
+	p.strip, p.stripPad, p.stripTear, p.stripTilt, p.boil = floor(v("Strip") + 0.5), v("StripPad"), v("StripTear"), v("StripTilt"), v("StripBoil")
+
+	p.fps = 24
+	pcall(function() p.fps = tonumber(self.Comp:GetPrefs("Comp.FrameFormat.Rate")) or 24 end)
+	local a, b = v("ClipStart"), v("ClipEnd")
+	if b <= a then
+		a, b = 0, 119
+		pcall(function() local at = self.Comp:GetAttrs() a, b = at.COMPN_RenderStart or a, at.COMPN_RenderEnd or b end)
+	end
+	p.t = max(0, (req.Time - a) / p.fps)
+	p.dur = max((b - a + 1) / p.fps, 2 / p.fps)
+
+	-- captions: when each word is said. Without given times, longer words get more of the clip.
+	if p.cap > 0 or p.pageWords > 0 then
+		local words = splitWords(p.text)
+		local at, given = {}, {}
+		for x in (v("WordTimes") or ""):gmatch("[%d%.]+") do given[#given + 1] = tonumber(x) end
+		local total, speech = 0, p.dur * 0.94
+		for _, w in ipairs(words) do total = total + #decode(w) + 2.5 end
+		local sum = 0
+		for i, w in ipairs(words) do
+			at[i] = given[i] or max(sum / max(total, 1) * speech, (at[i - 1] or 0))
+			sum = sum + #decode(w) + 2.5
+		end
+		if p.pageWords > 0 and #words > 0 then
+			-- each part of the sentence is its own little clip
+			local first = 1
+			for i = 1, #words, p.pageWords do if i == 1 or p.t >= at[i] - 1e-4 then first = i end end
+			local last = min(first + p.pageWords - 1, #words)
+			local pages = {}
+			for i = 1, #words, p.pageWords do pages[#pages + 1] = table.concat(words, " ", i, min(i + p.pageWords - 1, #words)) end
+			p.fullText = table.concat(pages, "\n")
+			local from = first == 1 and 0 or at[first]
+			local till = at[last + 1] or p.dur
+			p.text = table.concat(words, " ", first, last)
+			p.t, p.dur = p.t - from, max(till - from, 2 / p.fps)
+			p.wordAt = {}
+			for i = first, last do p.wordAt[i - first + 1] = max(at[i] - from, 0) end
+		else p.wordAt = at end
+	end
+	if p.count == 1 then p.text = countText(p.text, p.countFrom, p.t >= p.countTime and 1 or outExpo(clamp(p.t / p.countTime, 0, 1))) end
+	return p, v
+end
+
+local function toShape(tfm, it, k)
+	local sh
+	if it.rect then
+		local r = it.rect
+		sh = Shape()
+		sh:MoveTo(r[1], r[2]) sh:LineTo(r[3], r[2]) sh:LineTo(r[3], r[4]) sh:LineTo(r[1], r[4]) sh:Close()
+	else
+		sh = (it.f or tfm):GetCharacterShape(it.cp, false)
+		if not sh then return nil end
+		sh = sh:TransformOfShape(Matrix4(it.m))
+	end
+	return sh
+end
+
+local function polygon(pts)
+	local sh = Shape()
+	for i, q in ipairs(pts) do if i == 1 then sh:MoveTo(q[1], q[2]) else sh:LineTo(q[1], q[2]) end end
+	sh:Close()
+	return sh
+end
+
+-- a strip of paper. grow = how far the torn rim reaches past the coloured face
+local function stripShape(b, tear, grow, seed)
+	local e = b.e
+	local function edge(d, k)
+		-- d = distance along the edge in em, big waves and small teeth
+		local function n(f, q) local x = d * f local i = floor(x) local u = smooth(x - i) return hash(i, k, seed + q) * (1 - u) + hash(i + 1, k, seed + q) * u - 0.5 end
+		return (n(1.6, 1) * 0.10 + n(7, 2) * 0.06 + n(19, 3) * 0.035) * tear * e
+	end
+	local g = grow * e
+	if b.kind == 2 then
+		-- rounded ends
+		local rad, pts = min((b.y1 - b.y0) / 2, (b.x1 - b.x0) / 2) * 0.55, {}
+		for _, q in ipairs({ { b.x1 - rad, b.y1 - rad, 0 }, { b.x0 + rad, b.y1 - rad, 90 }, { b.x0 + rad, b.y0 + rad, 180 }, { b.x1 - rad, b.y0 + rad, 270 } }) do
+			for a = 0, 90, 10 do local w = (q[3] + a) * pi / 180 pts[#pts + 1] = { q[1] + rad * cos(w), q[2] + rad * sin(w) } end
+		end
+		return polygon(pts):TransformOfShape(Matrix4(b.m))
+	elseif b.kind == 3 then
+		-- one pen stroke around the word, a little more than a full turn
+		local cx, cy, rx, ry = (b.bx0 + b.bx1) / 2, (b.y0 + b.y1) / 2, (b.bx1 - b.bx0) / 2 * 1.08, (b.y1 - b.y0) / 2 * 1.25
+		local a, c, N = {}, {}, max(2, floor(64 * b.open))
+		for i = 0, N do
+			local q = i / 64
+			local w = 2.5 - q * 2 * pi * 1.1
+			local d = 1 + 0.10 * (q - 0.5) + 0.03 * sin(q * 9 + seed)
+			local th = 0.045 * e * (0.55 + 0.45 * sin(clamp(q, 0, 1) * pi))
+			local x, y = cos(w), sin(w)
+			a[#a + 1] = { cx + rx * d * x + th * x, cy + ry * d * y + th * y }
+			c[#c + 1] = { cx + rx * d * x - th * x, cy + ry * d * y - th * y }
+		end
+		for i = #c, 1, -1 do a[#a + 1] = c[i] end
+		return polygon(a):TransformOfShape(Matrix4(b.m))
+	end
+	local x0, y0, x1, y1 = b.x0 - g, b.y0 - g, b.x1 + g, b.y1 + g
+	local pts = {}
+	local step = (tear > 0 and 0.045 or 1e9) * e
+	local nx, ny = max(1, floor((x1 - x0) / step)), max(1, floor((y1 - y0) / step))
+	-- measured from the side the strip starts on, so the edge does not crawl while it opens
+	local function from(x) return (b.rtl and x1 - x or x - x0) / e end
+	for i = 0, nx - 1 do local x = x0 + (x1 - x0) * i / nx pts[#pts + 1] = { x, y0 + edge(from(x), 1) } end
+	for i = 0, ny - 1 do local y = y0 + (y1 - y0) * i / ny pts[#pts + 1] = { x1 + 1.8 * edge((y - y0) / e, 2), y } end
+	for i = 0, nx - 1 do local x = x1 - (x1 - x0) * i / nx pts[#pts + 1] = { x, y1 + edge(from(x), 3) } end
+	for i = 0, ny - 1 do local y = y1 - (y1 - y0) * i / ny pts[#pts + 1] = { x0 + 1.8 * edge((y - y0) / e, 4), y } end
+	return polygon(pts):TransformOfShape(Matrix4(b.m))
+end
+
+local function clipped(sh, clips)
+	if not clips then return sh end
+	local out = Shape()
+	local any = false
+	for _, r in ipairs(clips) do
+		if r[3] > r[1] and r[4] > r[2] then
+			local box = Shape()
+			box:MoveTo(r[1], r[2]) box:LineTo(r[3], r[2]) box:LineTo(r[3], r[4]) box:LineTo(r[1], r[4]) box:Close()
+			local c = sh:BooleanOfShape(box, "SBO_Intersection")
+			if c and not c:IsEmpty() then out:AddShape(c) any = true end
+		end
+	end
+	return any and out or nil
+end
+
+local function newImage(self, W, H, like)
+	if like then return Image({ IMG_Like = like }) end
+	return Image({
+		IMG_Document = self.Comp,
+		{ IMG_Channel = "Red" }, { IMG_Channel = "Green" }, { IMG_Channel = "Blue" }, { IMG_Channel = "Alpha" },
+		IMG_Width = W, IMG_Height = H, IMG_XScale = XAspect, IMG_YScale = YAspect,
+		IMAT_OriginalWidth = W, IMAT_OriginalHeight = H, IMG_Quality = true,
+		IMG_Depth = IMDP_128bitFloat,
+	})
+end
+
+-- Draws the letters. Letters that look the same share one pass, so still text is quick.
+local function drawLetters(img, items, W, alphaOf, code)
+	local groups, list = {}, {}
+	for _, it in ipairs(items) do
+		local a = alphaOf(it)
+		if it.shape and a > 0.004 then
+			local bx, by = it.bx * W, it.by * W
+			local qb = function(x) return x < 0.3 and 0 or (x < 12 and floor(x * 2 + 0.5) / 2 or floor(x + 0.5)) end
+			bx, by = qb(bx), qb(by)
+			a = floor(a * 48 + 0.5) / 48
+			local ink, dis = floor(it.ink * 40 + 0.5) / 40, floor(it.dis * 60 + 0.5) / 60
+			local mix = code and code(it) or 0
+			local key = table.concat({ a, bx, by, ink, dis, mix }, "|")
+			local g = groups[key]
+			-- keep the stacking order: only join with the group drawn last, unless nothing moves
+			if g and (g == list[#list] or a >= 1) then g.shape:AddShape(it.shape)
+			else
+				g = { shape = Shape(), a = a, bx = bx, by = by, ink = ink, dis = dis, mix = mix }
+				g.shape:AddShape(it.shape)
+				groups[key] = g
+				list[#list + 1] = g
+			end
+		end
+	end
+	for _, g in ipairs(list) do
+		if g.a > 0 then
+			local ic = ImageChannel(img, 8)
+			ic:SetStyleFill(FillStyle())
+			local cs = ChannelStyle()
+			-- alpha belongs in Opacity: inside Color it would replace the letters underneath
+			cs.Color = Pixel({ R = g.dis, G = g.ink, B = g.mix, A = 1 })
+			cs.Opacity = g.a
+			if g.bx > 0 or g.by > 0 then
+				cs.BlurType = "BT_FastGaussian"
+				cs.SoftnessX, cs.SoftnessY = g.bx * SOFT, g.by * SOFT
+			end
+			ic:ShapeFill(g.shape)
+			ic:PutToImage("CM_Merge", cs)
+		end
+	end
+end
+
+local function set(arr, ...) for i = 1, select("#", ...) do arr[i - 1] = select(i, ...) end end
+
+-- One pass of the blur, or a plain resize when sigma is 0
+local function pass(self, req, src, w, h, dx, dy, sigma)
+	local dst = newImage(self, w, h)
+	local node = DVIPComputeNode(req, "SoftKernel", SoftKernel, "SoftParams", SoftParams)
+	if not node then return nil end
+	local k = node:GetParamBlock(SoftParams)
+	set(k.dir, dx / w, dy / h, sigma, 0)
+	set(k.size, w, h)
+	node:SetParamBlock(k)
+	node:AddSampler("RowSampler", TEX_FILTER_MODE_LINEAR, TEX_ADDRESS_MODE_CLAMP, TEX_NORMALIZED_COORDS_TRUE)
+	node:AddInput("src", src)
+	node:AddOutput("dst", dst)
+	if not node:RunSession(req) then print("Snap Type: " .. tostring(node:GetErrorLog())) return nil end
+	return dst
+end
+
+-- Image:Blur reads the copy in main memory, which is empty after a GPU step, so the blur
+-- runs on the GPU too. Wide blurs work on a smaller picture, which is quick and looks the same.
+local function blurred(self, req, img, px, W, H)
+	local sigma, w, h, out = px * 0.5, W, H, img
+	while sigma > 8 and w > 32 and h > 32 do
+		w, h, sigma = floor((w + 1) / 2), floor((h + 1) / 2), sigma / 2
+		out = pass(self, req, out, w, h, 0, 0, 0)
+		if not out then return img end
+	end
+	out = pass(self, req, out, w, h, 1, 0, sigma)
+	out = out and pass(self, req, out, w, h, 0, 1, sigma)
+	return out or img
+end
+
+function Process(req)
+	Width, Height = floor(Width / Scale + 0.5), floor(Height / Scale + 0.5)
+	Scale = 1
+	local W, H = Width, Height
+	local p, v = readParams(self, req)
+
+	if not next(FontManager:GetFontList()) then FontManager:ScanDir() end
+	local out = newImage(self, W, H)
+	out:Fill(Pixel({ R = 0, G = 0, B = 0, A = 0 }))
+	local font = (p.font and p.font ~= "") and p.font or "Helvetica Neue"
+	local style = (p.style and p.style ~= "") and p.style or "Bold"
+	local tfm = openFont(font, style)
+	if p.text == "" or p.size <= 0 or not tfm then OutImage:Set(req, out) return end
+	p.tfm2 = tfm
+	local f2, s2 = v("AccFont") or "", v("AccStyle") or ""
+	if (f2 ~= "" and f2 ~= font) or (s2 ~= "" and s2 ~= style) then p.tfm2 = openFont(f2 ~= "" and f2 or font, s2 ~= "" and s2 or style) or tfm end
+
+	local f = frame(tfm, p)
+	local L = f.L
+	if #f.items == 0 and not (f.strips and #f.strips > 0) and not f.rows then OutImage:Set(req, out) return end
+
+	-- everything that sits behind the text: paper strips and running rows
+	local stripImg, rowImg
+	if f.strips and #f.strips > 0 then
+		stripImg = newImage(self, W, H) stripImg:Fill(Pixel({ R = 0, G = 0, B = 0, A = 0 }))
+		for _, b in ipairs(f.strips) do
+			local list = {}
+			if p.stripTear > 0.15 and p.stripShape == 0 then list[1] = { shape = stripShape(b, p.stripTear, 0.05 * min(p.stripTear * 1.6, 1), b.seed + 50), a = 1, bx = 0, by = 0, ink = 0, dis = b.alt, mix = 1 } end
+			list[#list + 1] = { shape = stripShape(b, p.stripTear, 0, b.seed), a = 1, bx = 0, by = 0, ink = 0, dis = b.alt, mix = 0 }
+			drawLetters(stripImg, list, W, function(it) return it.a end, function(it) return it.mix end)
+		end
+	end
+	if f.rows and #f.rows > 0 then
+		rowImg = newImage(self, W, H) rowImg:Fill(Pixel({ R = 0, G = 0, B = 0, A = 0 }))
+		local one = Shape()
+		for _, c in ipairs(L.letters) do
+			local sh = c.f:GetCharacterShape(c.cp, false)
+			if sh then one:AddShape(sh:TransformOfShape(Matrix4(mul(mScale(c.k * c.s * c.wx, c.k * c.s * p.tall), mMove(c.x, c.y))))) end
+		end
+		local all = Shape()
+		for _, r in ipairs(f.rows) do
+			local m = mMove(r.x, r.y)
+			if r.move then m = mul(m, r.move) end
+			all:AddShape(one:TransformOfShape(Matrix4(m)))
+		end
+		if v("RowStyle") < 0.5 then all = all:OutlineOfShape(0.022 * L.em, "OLT_Solid", "OJT_Round", 8, "SWM_Normal", 8) end
+		drawLetters(rowImg, { { shape = all, a = f.rows[1].a, bx = 0, by = 0, ink = 0, dis = 0 } }, W, function(it) return it.a end)
+	end
+	local function finish(img)
+		if not stripImg and not rowImg then OutImage:Set(req, img) return end
+		local none = out
+		if stripImg == nil or rowImg == nil then none = newImage(self, W, H) none:Fill(Pixel({ R = 0, G = 0, B = 0, A = 0 })) end
+		local dst = newImage(self, W, H)
+		local node = DVIPComputeNode(req, "BackKernel", BackKernel, "BackParams", BackParams)
+		if node then
+			local px = L.em * W
+			local shade = stripImg and v("StripShade") or 0
+			local soft = shade > 0 and blurred(self, req, stripImg, max(0.16 * px, 1), W, H) or none
+			local k = node:GetParamBlock(BackParams)
+			set(k.paper, v("PaperR"), v("PaperG"), v("PaperB"), v("StripOp"))
+			set(k.paper2, v("PaperBR"), v("PaperBG"), v("PaperBB"), 1)
+			set(k.rim, 0.97, 0.95, 0.91, 1)
+			set(k.row, v("RowR"), v("RowG"), v("RowB"), v("RowOp"))
+			set(k.tex, v("StripTex"), max(0.5 * px, 4), p.seed + (p.boil > 0 and floor(p.t * p.boil) % 64 or 0) * 2.3, v("StripCut") > 0.5 and 2 or p.stripShape >= 3 and 1 or 0)
+			set(k.shade, 0.03 * px, -0.05 * px, shade, 0)
+			k.size[0], k.size[1] = W, H
+			node:SetParamBlock(k)
+			node:AddSampler("RowSampler", TEX_FILTER_MODE_LINEAR, TEX_ADDRESS_MODE_CLAMP, TEX_NORMALIZED_COORDS_TRUE)
+			node:AddInput("textTex", img)
+			node:AddInput("stripTex", stripImg or none)
+			node:AddInput("rowTex", rowImg or none)
+			node:AddInput("shadeTex", soft)
+			node:AddOutput("dst", dst)
+			if node:RunSession(req) then OutImage:Set(req, dst) return end
+			print("Snap Type: " .. tostring(node:GetErrorLog()))
+		end
+		OutImage:Set(req, img)
+	end
+
+	-- letters to outlines, clipped, then bent and wiggled into place
+	local strokeW = v("StrokeW") * 0.25 * L.em
+	local fillOp = v("FillOp")
+	local frameKind = floor(v("Frame") + 0.5)
+	local wantLine = strokeW > 0 or f.line or frameKind > 0
+	for _, it in ipairs(f.items) do
+		local sh = toShape(tfm, it)
+		if sh then sh = clipped(sh, it.clips) end
+		if sh and it.post then sh = sh:TransformOfShape(Matrix4(it.post)) end
+		it.shape = sh
+	end
+
+	local fillImg = newImage(self, W, H) fillImg:Fill(Pixel({ R = 0, G = 0, B = 0, A = 0 }))
+	drawLetters(fillImg, f.items, W, function(it) return it.a * it.fill end, function(it) return it.code or 0 end)
+
+	local lineImg = newImage(self, W, H) lineImg:Fill(Pixel({ R = 0, G = 0, B = 0, A = 0 }))
+	if wantLine then
+		local lines = {}
+		for i, it in ipairs(f.items) do
+			local thick = strokeW > 0 and strokeW or 0.03 * L.em
+			local a = strokeW > 0 and it.a or it.a * it.line
+			if it.shape and a > 0.004 then
+				lines[#lines + 1] = {
+					shape = it.shape:OutlineOfShape(thick, "OLT_Solid", "OJT_Round", 8, "SWM_Normal", 8),
+					a = a, bx = it.bx, by = it.by, ink = it.ink, dis = it.dis, mix = strokeW > 0 and 0 or 1,
+				}
+			end
+		end
+		if frameKind > 0 and (f.frameA or 0) > 0.004 then
+			local thick = v("FrameW") * 0.25 * L.em
+			local function box(pad, w)
+				local x0, y0, x1, y1 = L.x0 - pad, L.y0 - pad * 0.8, L.x1 + pad, L.y1 + pad * 0.8
+				local c = 0.09 * L.em
+				local sh = polygon({ { x0 + c, y0 }, { x1 - c, y0 }, { x1 - c * 0.3, y0 + c * 0.3 }, { x1, y0 + c }, { x1, y1 - c }, { x1 - c * 0.3, y1 - c * 0.3 },
+					{ x1 - c, y1 }, { x0 + c, y1 }, { x0 + c * 0.3, y1 - c * 0.3 }, { x0, y1 - c }, { x0, y0 + c }, { x0 + c * 0.3, y0 + c * 0.3 } })
+				if f.frameMove then sh = sh:TransformOfShape(Matrix4(f.frameMove)) end
+				if f.move then sh = sh:TransformOfShape(Matrix4(f.move)) end
+				sh = sh:OutlineOfShape(w, "OLT_Solid", "OJT_Round", 8, "SWM_Normal", 8)
+				drawLetters(lineImg, { { shape = sh, a = f.frameA, bx = 0, by = 0, ink = 0, dis = 0, mix = 1 } }, W, function(it) return it.a end, function(it) return it.mix end)
+			end
+			local pad = v("FramePad") * L.em
+			box(pad, thick)
+			if frameKind == 2 then box(pad + thick * 1.6, thick * 0.35) end
+		end
+		drawLetters(lineImg, lines, W, function(it) return it.a end, function(it) return it.mix end)
+	end
+
+	-- colours
+	local t = p.t
+	if p.look > 0 then t = floor(t * p.look + 1e-4) / p.look end
+	local em = L.em * W
+	local text = newImage(self, W, H)
+	local node = DVIPComputeNode(req, "LookKernel", LookKernel, "LookParams", LookParams)
+	local ok = false
+	if node then
+		local k = node:GetParamBlock(LookParams)
+		set(k.fill, v("ColorR"), v("ColorG"), v("ColorB"), 1)
+		set(k.gradA, v("GradAR"), v("GradAG"), v("GradAB"), 1)
+		set(k.gradB, v("GradBR"), v("GradBG"), v("GradBB"), 1)
+		set(k.stroke, v("StrokeR"), v("StrokeG"), v("StrokeB"), 1)
+		set(k.box, L.x0 * W, L.y0 * W, L.x1 * W, L.y1 * W)
+		local ga = (v("GradAngle") + v("GradSpin") * t) * pi / 180
+		set(k.grad, v("GradOn"), cos(ga), sin(ga), -v("GradSpeed") * t * 0.5)
+		-- the light crosses the text, waits a little, and crosses again
+		local sa = v("ShineAngle") * pi / 180
+		local bw, bh = (L.x1 - L.x0) * W, (L.y1 - L.y0) * W
+		local reach = (abs(cos(sa)) * bw + abs(sin(sa)) * bh) / 2 + v("ShineW") * em
+		local lap = t * v("ShineSpeed")
+		lap = lap - floor(lap)
+		local along = v("ShineSpeed") > 0 and clamp(lap / 0.75, 0, 1) or 0.5
+		set(k.sweep, v("Shine"), (along * 2 - 1) * reach, v("ShineW") * em * 0.5, v("ShineSoft"))
+		set(k.sweepDir, cos(sa), -sin(sa), 0, 0)
+		set(k.rough, v("Rough"), max(v("RoughScale") * 0.6 * em, 1), (floor(t * v("RoughSpeed")) % 512) * 3.7 + p.seed, max((0.02 + 0.045 * v("Rough")) * em, 0.75))
+		set(k.misc, fillOp, v("Grain"), floor(p.t * p.fps + 0.5) % 1000, max(0.09 * em, 1.5))
+		set(k.glitch, f.glitch, floor(t * 14) + p.seed, max(0.11 * em, 2), 0.09 * em)
+		set(k.wear, v("Wear"), max(v("WearScale") * em, 2), p.seed * 1.7, 0)
+		local ma = v("MisAngle") * pi / 180
+		set(k.mis, cos(ma) * v("Misprint") * 0.3 * em, sin(ma) * v("Misprint") * 0.3 * em, v("Misprint") > 0 and 1 or 0, 0)
+		set(k.acc, v("AccR"), v("AccG"), v("AccB"), 1)
+		set(k.up, v("UpR"), v("UpG"), v("UpB"), 1)
+		set(k.down, v("DownR"), v("DownG"), v("DownB"), 1)
+		local da, dl = v("DepthAngle") * pi / 180, v("Depth") * 0.5 * em
+		set(k.depth, cos(da) * dl, sin(da) * dl, dl > 0.5 and clamp(ceil(dl), 2, 40) or 0, 0)
+		set(k.depCol, v("DepR"), v("DepG"), v("DepB"), 1)
+		set(k.misCol, v("MisR"), v("MisG"), v("MisB"), 1)
+		k.size[0], k.size[1] = W, H
+		node:SetParamBlock(k)
+		node:AddSampler("RowSampler", TEX_FILTER_MODE_LINEAR, TEX_ADDRESS_MODE_CLAMP, TEX_NORMALIZED_COORDS_TRUE)
+		node:AddInput("fillTex", fillImg)
+		node:AddInput("lineTex", lineImg)
+		node:AddOutput("dst", text)
+		ok = node:RunSession(req)
+		if not ok then print("Snap Type: " .. tostring(node:GetErrorLog())) end
+	end
+	if not ok then
+		-- no GPU: plain fill and stroke still work
+		text:Fill(Pixel({ R = 0, G = 0, B = 0, A = 0 }))
+		local function paint(from, r, g, b, o)
+			local m = ColorMatrixFull()
+			m.n11, m.n22, m.n33 = 0, 0, 0
+			m.n41, m.n42, m.n43, m.n44 = r * o, g * o, b * o, o
+			text:Merge(from:ApplyMatrixOf(m, {}), { MO_ApplyMode = "Merge", MO_ApplyOperator = "Over" })
+		end
+		if rowImg then pcall(paint, rowImg, v("RowR"), v("RowG"), v("RowB"), v("RowOp")) end
+		if stripImg then pcall(paint, stripImg, v("PaperR"), v("PaperG"), v("PaperB"), v("StripOp")) end
+		pcall(paint, lineImg, v("StrokeR"), v("StrokeG"), v("StrokeB"), 1)
+		pcall(paint, fillImg, v("ColorR"), v("ColorG"), v("ColorB"), fillOp)
+		OutImage:Set(req, text)
+		return
+	end
+
+	if v("Blur") > 0 then text = pass(self, req, blurred(self, req, text, v("Blur") * 0.35 * em, W, H), W, H, 0, 0, 0) or text end
+
+	local glow, shOp = v("Glow"), v("ShOp")
+	if glow > 0 or shOp > 0 then
+		local g = glow > 0 and blurred(self, req, text, max(v("GlowR") * 0.8 * em, 1), W, H) or text
+		local sh = shOp > 0 and v("ShSoft") > 0 and blurred(self, req, text, max(v("ShSoft") * 0.6 * em, 0.5), W, H) or text
+		local mix = DVIPComputeNode(req, "MixKernel", MixKernel, "MixParams", MixParams)
+		if mix then
+			local k = mix:GetParamBlock(MixParams)
+			local a = v("ShAngle") * pi / 180
+			local d = v("ShDist") * em
+			set(k.shadow, v("ShadowR"), v("ShadowG"), v("ShadowB"), shOp)
+			set(k.offset, cos(a) * d, sin(a) * d, 0, 0)
+			set(k.glow, glow, 0, 0, 0)
+			k.size[0], k.size[1] = W, H
+			mix:SetParamBlock(k)
+			mix:AddSampler("RowSampler", TEX_FILTER_MODE_LINEAR, TEX_ADDRESS_MODE_CLAMP, TEX_NORMALIZED_COORDS_TRUE)
+			mix:AddInput("textTex", text)
+			mix:AddInput("glowTex", g)
+			mix:AddInput("shadeTex", sh)
+			mix:AddOutput("dst", out)
+			if mix:RunSession(req) then finish(out) return end
+			print("Snap Type: " .. tostring(mix:GetErrorLog()))
+		end
+	end
+	finish(text)
+end

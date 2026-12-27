@@ -1,0 +1,30 @@
+local function j(id, v, frames, extra) local t = { id = id, len = 72, w = 480, h = 270, v = v, frames = frames or { 20, 26, 32, 38 } } for k, x in pairs(extra or {}) do t[k] = x end
+	t.v.OutAnim = t.v.OutAnim or 0 return t end
+local HE = "שלום עולם"
+return {
+	j("rough + wiggle", { StyledText = "41 ANIMATIONS", Size = 0.17, Rough = 0.5, RoughScale = 0.25, WAmount = 0.05 }),
+	j("stroke", { StyledText = "Stroke", Size = 0.3, StrokeW = 0.4, ColorB = 0 }),
+	j("outline + glow", { StyledText = "Neon", Size = 0.3, StrokeW = 0.15, FillOp = 0, StrokeR = 0.4, StrokeG = 0.9, StrokeB = 1, Glow = 1.2, GlowR = 0.5 }),
+	j("light sweep", { StyledText = "SHINE", Size = 0.3, ColorR = 0.12, ColorG = 0.12, ColorB = 0.14, Shine = 1, ShineSpeed = 1 }, { 6, 10, 14, 18 }),
+	j("gradient", { StyledText = "Gradient", Size = 0.26, GradOn = 1, GradSpeed = 0.5 }),
+	j("shadow hard", { StyledText = "Shadow", Size = 0.26, ShOp = 1, ShSoft = 0, ShDist = 0.1, ShadowR = 0.9, ShadowG = 0.2, ShadowB = 0.3 }),
+	j("shadow soft", { StyledText = "Shadow", Size = 0.26, ShOp = 0.9, ShSoft = 0.5, ShDist = 0.15 }, nil),
+	j("grain", { StyledText = "Grain", Size = 0.3, Grain = 0.9, ColorB = 0.2 }),
+	j("curve circle", { StyledText = "Around the circle", Size = 0.14, Curve = 0.6 }),
+	j("curve circle down", { StyledText = "Around the circle", Size = 0.14, Curve = -0.4 }),
+	j("bulge", { StyledText = "BULGE TEXT", Size = 0.17, Curve = 0.7, CurveStyle = 1 }),
+	j("arch", { StyledText = "ARCH TEXT", Size = 0.17, Curve = 0.4, CurveStyle = 2 }),
+	j("wave curve", { StyledText = "wavy text here", Size = 0.15, Curve = 0.6, CurveStyle = 3 }),
+	j("letters wiggle", { StyledText = "Wiggle", Size = 0.26, WAmount = 0.3 }),
+	j("text wiggle", { StyledText = "Wiggle", Size = 0.26, TAmount = 0.4 }),
+	j("hebrew letters", { StyledText = HE, Font = "Heebo Black", Size = 0.2, InTime = 1.5 }, { 6, 12, 20, 40 }),
+	j("hebrew + latin + number", { StyledText = "קניתי 3.5 BTC ב-20% (זול)", Font = "Heebo Black", Size = 0.1, InAnim = 3, InTime = 2 }, { 8, 18, 30, 60 }),
+	j("two lines, words", { StyledText = "You can also combine\ndifferent animations", Size = 0.11, By = 1, InAnim = 9, InTime = 1.5 }, { 5, 12, 20, 45 }),
+	j("lines roll, left", { StyledText = "One line\nthen the next", Size = 0.16, By = 2, InAnim = 24, Align = 0, Center = { X = 0.1, Y = 0.5 } }, { 3, 8, 14, 45 }),
+	j("words 3d, from left", { StyledText = "Turn the words", Size = 0.16, By = 1, InAnim = 4, From = 2 }, { 3, 8, 14, 45 }),
+	j("choppy 12", { StyledText = "Choppy", Size = 0.24, InAnim = 13, Look = 2 }, { 4, 5, 6, 7 }),
+	j("out: zigzag", { StyledText = "Leaving", Size = 0.24, OutAnim = 37, OutTime = 1 }, { 50, 56, 62, 68 }),
+	j("out: flicker outline", { StyledText = "Leaving", Size = 0.24, OutAnim = 7, OutTime = 1, StrokeW = 0.12, FillOp = 0, StrokeR = 1, StrokeG = 1, StrokeB = 1 }, { 50, 56, 62, 71 }),
+	j("everything zoom blur", { StyledText = "BIG MOMENT", Size = 0.2, By = 3, InAnim = 35, InTime = 0.8 }, { 2, 5, 9, 30 }),
+	j("vertical 9:16", { StyledText = "Short\nvideo\ntitle", Size = 0.32, By = 1, InAnim = 23 }, { 4, 8, 14, 40 }, { w = 270, h = 480 }),
+}

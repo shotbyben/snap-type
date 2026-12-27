@@ -1,0 +1,40 @@
+-- DEVELOPMENT ONLY: runs src/SnapType.fuse from disk and re-reads it on every frame, so changes
+-- show up without restarting Resolve. "build.py install" puts the real plugin back.
+local SRC = "@SRC@"
+local LOG = "@LOG@"
+local G = getfenv(1)
+local function log(...)
+	local t = {} for i = 1, select("#", ...) do t[i] = tostring(select(i, ...)) end
+	local f = io.open(LOG, "a")
+	if f and f:seek("end") > 200000 then f:close() return end -- never fill the disk
+	if f then f:write(table.concat(t, " "), "\n") f:close() end
+end
+local function load(register)
+	local chunk, err = loadfile(SRC)
+	if not chunk then log("LOAD " .. tostring(err)) return false end
+	local reg = FuRegisterClass
+	if not register then FuRegisterClass = function() end end
+	setfenv(chunk, G)
+	local ok, e = pcall(chunk)
+	FuRegisterClass = reg
+	if not ok then log("RUN " .. tostring(e)) end
+	print = log
+	return ok
+end
+load(true)
+local create = Create
+function Create() create() end
+local function live(req)
+	local keep = In
+	Process = nil
+	local fine = load(false)
+	In = keep
+	local run = Process
+	Process = live
+	-- a broken source must stop here: calling Process again would call this function forever
+	if not fine or not run or run == live then error("Snap Type source did not load, see " .. LOG) end
+	local ok, e = xpcall(function() run(req) end, debug and debug.traceback or tostring)
+	if not ok then log("PROCESS " .. tostring(e)) error(e) end
+end
+Process = live
+log("loader ready")

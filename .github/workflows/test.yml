@@ -1,0 +1,30 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      SNAP_TMP: /tmp/snap
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13', cache: pip }
+      - run: sudo apt-get update && sudo apt-get install -y luajit clang libegl1 libgl1
+      - run: pip install -r requirements.txt
+      - run: mkdir -p $SNAP_TMP && bash fonts/get.sh
+      - name: Build the titles and the gallery
+        run: python build.py
+      - name: Gallery window against a pretend Resolve
+        run: luajit test/gallery.lua "$PWD"
+      - name: All controls mixed
+        run: python test/mix.py mix && python test/mix.py new
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snap-type
+          path: |
+            dist
+            /tmp/snap/*.png
