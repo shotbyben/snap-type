@@ -10,10 +10,13 @@ TIGHT, TIGHTB, ANTON, RUBIK = font('Inter Tight', 'Bold'), font('Inter Tight', '
 SHADE = dict(ShOp=0.55, ShSoft=0.35, ShDist=0.04)
 PEN = dict(Strip=4, StripTear=0, StripTilt=0, StripTex=0, StripShade=0)
 HAND = {'SmallFont': 'Gveret Levin', 'SmallStyle': 'Regular'}
+# dark letters with nothing behind them
+LIGHT = {'Captions - Soft Words', 'Clean - Two Fonts', 'News - Black Out', 'News - Circle It', 'News - Highlighter', 'Drawn - Wavy Line', 'Drawn - Burst', 'Drawn - Notebook'}
 def library(A):
+    def light(d): return {n: (x[0] + ' Made for light footage.' if n in LIGHT else x[0],) + x[1:] for n, x in d.items()}
     def anim(i, o=None, **k): return dict(InAnim=A[i], OutAnim=A[o or i], **k)
     V = dict(TallBoost=2.1, KeepIn=1)
-    return {
+    return light({
     # ---- captions for talking videos
     'Captions - One Word': ('One word fills the screen at a time.', look(ANTON, V, anim('Scale', 'None'), SHADE, StyledText='THIS IS WHY NOBODY TELLS YOU', Size=.2, PageWords=1, By=3, InTime=.16, StrokeW=.35), 30, '3d5a4c'),
     'Captions - Color Word': ('Short phrases. The word being said turns yellow and pops.', look(font('Montserrat', 'Black'), V, anim('Snap', 'None'), rgb('Acc', 'ffd21a'), StyledText='STOP DOING THIS IF YOU WANT TO GROW', Size=.09, PageWords=2, CapMode=1, CapPop=.12, By=3, InTime=.2, StrokeW=.45, LetterSpace=-.02, WordSpace=.14, Depth=.12), 30, '4a5568'),
@@ -37,7 +40,7 @@ def library(A):
     'Money - Rolling Price': ('Digits roll like a counter until the price lands.', look(TIGHTB, V, anim('Fade'), StyledText='$98,420', Size=.17, Count=2, CountTime=1.7, By=3, InTime=.2, OutTime=.25, LetterSpace=-.03), 50, '0b3d2e'),
     'Money - Ticker Tape': ('Prices run across the screen. Gains turn green, losses red.', look(font('JetBrains Mono', 'Bold'), dict(TallBoost=1.8), anim('Fade'), rgb('Paper', '0a0d12'), rgb('Up', '27d17f'), rgb('Down', 'ff4d4f'), StyledText='BTC +4.2%   ETH -1.8%   SOL +9.6%   NVDA -0.7%', Size=.045, Ticker=1.6, Signs=1, By=3, InTime=.25, OutTime=.25, Strip=3, StripPad=.75, StripTear=0, StripTilt=0, StripTex=0, StripShade=0), 40, '39465a'),
     'Money - Gain or Loss': ('One big number. Type + for green or - for red.', look(ANTON, V, anim('Bounce', 'Slide'), StyledText='-38%', Size=.3, Signs=1, By=0, InTime=.8, OutTime=.3, From=0, To=1, SlowZoom=.5), 50, 'f1efe9'),
-    'Crypto - Night Glow': ('Glowing cream words with an electric blue key number.', look(TIGHT, V, anim('Blur', 'Fade'), font('Anton', 'Regular', True), rgb('Color', 'f3e6cc'), rgb('Acc', '3b82ff'), StyledText='~now even~\nstocks run on it\n*+390%*', Size=.085, SmallSize=.75, AccSize=1.9, By=1, InTime=.9, OutTime=.3, LetterSpace=-.04, Glow=.55, GlowR=.35, LineSpace=.85), 50, '05070d'),
+    'Crypto - Night Glow': ('Glowing cream words with an electric blue key number.', look(TIGHT, V, anim('Blur', 'Fade'), font('Anton', 'Regular', True), rgb('Color', 'f3e6cc'), rgb('Acc', '3b82ff'), StyledText='~now even~\nstocks run on it\n*+390%*', Size=.085, SmallSize=.75, AccSize=1.9, By=1, InTime=.9, OutTime=.3, LetterSpace=-.01, Glow=.55, GlowR=.35, LineSpace=.85), 50, '05070d'),
     'Crypto - Terminal': ('Types itself like a trading terminal.', look(font('JetBrains Mono', 'Bold'), V, anim('Typewriter', 'Glitch'), rgb('Color', '62ff9e'), StyledText='> wallet opened\n> 12,400 BTC moved', Size=.05, Align=3, InTime=1.6, OutTime=.35, Glow=.5, GlowR=.4), 60, '07100b'),
     # ---- politics and news
     'News - Highlighter': ('A yellow marker sweeps over the words that matter.', look(font('Frank Ruhl Libre', 'Bold'), V, anim('Fade'), font('Frank Ruhl Libre', 'Bold', True), rgb('Color', '161616'), rgb('Acc', '161616'), rgb('Paper', 'ffe23d'), rgb('PaperB', 'ffe23d'), StyledText='The plan was written\nby people *nobody*\n*ever voted for*', Size=.075, By=3, InTime=.35, OutTime=.3, LineSpace=1, Strip=4, StripTear=.12, StripPad=.1, StripTex=.12, StripShade=0, StripTilt=.12, StripDelay=.55, StripTime=.6), 50, 'f3efe6'),
@@ -57,4 +60,4 @@ def library(A):
     'Clean - Cut Out': ('The video shows through the letters.', look(TIGHTB, V, anim('None', 'None'), rgb('Paper', 'ffffff'), StyledText='SUMMER\nCLASSES', Size=.13, Fit=1, LetterSpace=-.03, Strip=3, StripCut=1, StripPad=.3, StripTear=0, StripTilt=0, StripTex=0, StripShade=0, StripDelay=.08, StripTime=.6, InTime=.5), 50, 'c2547b'),
     'Clean - Underline': ('A colored line draws itself under the key word.', look(TIGHT, V, anim('Slide', 'Fade'), rgb('Acc', 'ffffff'), rgb('Paper', 'ffb800'), rgb('PaperB', 'ffb800'), StyledText='We only do\n*one thing*', Size=.11, By=2, InTime=.6, OutTime=.3, Distance=.4, LetterSpace=-.04, LineSpace=1, Strip=4, StripShape=1, StripPad=0, StripTear=.12, StripTex=0, StripShade=0, StripTilt=.15, StripDelay=.45, StripTime=.6), 50, '2a4d8f'),
     'Sport - Speed': ('Slanted letters streak in with a colored ghost.', look(ANTON, V, anim('Smear', 'Smear'), rgb('Mis', 'ff3d1f'), StyledText='NO LIMITS', Size=.19, Slant=.45, By=0, InTime=.6, OutTime=.35, From=3, To=2, Misprint=.3, MisAngle=180, LetterSpace=.01), 40, '15171c'),
-    }
+    })

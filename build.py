@@ -38,7 +38,7 @@ def presets(anim):
         'Poster - Block': ({'StyledText': 'MAKE\nIT LOUDER\nTODAY', 'Font': 'Heebo Black', 'Style': 'Regular', 'Size': 0.17, 'LetterSpace': -0.02, 'Fit': 1, 'LineSpace': 0.8, 'InAnim': anim['Roll'], 'OutAnim': anim['Roll'],
             'By': 2, 'InTime': 0.7, 'OutTime': 0.4, 'From': 1, 'To': 0}, 40),
         'Poster - Squeeze': ({'StyledText': 'WEEKEND', 'Font': 'Karantina', 'Style': 'Bold', 'Size': 0.36, 'Tall': 1.3, 'InAnim': anim['Push'], 'OutAnim': anim['Push'], 'InTime': 1.1, 'OutTime': 0.6, 'Stretch': 0.55, 'StretchSpeed': 0.45}, 40),
-        'Poster - Running Rows': ({'StyledText': 'RUNNING', 'Font': 'Heebo Black', 'Style': 'Regular', 'Size': 0.25, 'LetterSpace': -0.03, 'Slant': 0.35, 'Rows': 3, 'RowGap': 0.22, 'InAnim': anim['Smear'], 'OutAnim': anim['Smear'], 'From': 2, 'To': 3,
+        'Poster - Running Rows': ({'StyledText': 'RUNNING', 'Font': 'Rubik', 'Style': 'Black', 'Size': 0.25, 'LetterSpace': -0.03, 'Slant': 0.35, 'Rows': 3, 'RowGap': 0.22, 'InAnim': anim['Smear'], 'OutAnim': anim['Smear'], 'From': 2, 'To': 3,
             'By': 3, 'InTime': 0.6, 'OutTime': 0.4}, 40),
         'Poster - Color Bar': ({'StyledText': 'FULL SPEED\nAHEAD', 'Font': 'Heebo Black', 'Style': 'Regular', 'Size': 0.18, 'Slant': 0.3, 'Angle': 5, 'LineSpace': 0.78, 'InAnim': anim['Roll'], 'OutAnim': anim['Fade'], 'By': 1, 'InTime': 0.8, 'OutTime': 0.35,
             'Strip': 1, 'StripTear': 0, 'StripTilt': 0, 'StripTex': 0, 'StripShade': 0, 'StripPad': 0.22, 'PaperR': 1, 'PaperG': 0.23, 'PaperB': 0.19, 'PaperBR': 0.1, 'PaperBG': 0.1, 'PaperBB': 0.12}, 40),

@@ -39,4 +39,4 @@ Away from the Mac: `export SNAP_TMP=/tmp/snap` and run with `python3` (a separat
 The library uses free Google fonts that must be installed on the Mac: Anton, Inter Tight, Montserrat,
 Rubik, Playfair Display, Frank Ruhl Libre, JetBrains Mono, Karantina, Suez One, Heebo, Gveret Levin. Only Rubik, Frank Ruhl Libre,
 Karantina, Suez One, Heebo and Gveret Levin have Hebrew letters; the others borrow Hebrew from a system font.
-Not yet tried inside Resolve: everything added after the first ten titles.
+Tried in Resolve 21.2.1: all titles except the pen drawings, Three Voices, Fade Behind, Badge and Three Steps.
