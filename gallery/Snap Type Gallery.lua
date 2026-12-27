@@ -188,13 +188,13 @@ tabs[#tabs + 1] = ui:HGap(0, 1)
 tabs.Weight, tabs.Spacing = 0, 6
 pages.ID, pages.Weight = "Pages", 1
 
-local win = disp:AddWindow({ ID = "SnapTypeGallery", WindowTitle = "Snap Type", Geometry = { 200, 120, 1180, 640 }, StyleSheet = CSS }, ui:VGroup { Spacing = 12,
+local win = disp:AddWindow({ ID = "SnapTypeGallery", WindowTitle = "Snap Type", Geometry = { 200, 120, 1230, 660 }, StyleSheet = CSS }, ui:VGroup { Spacing = 12,
 	ui:HGroup(tabs),
 	ui:HGroup { Weight = 1, Spacing = 18,
 		ui:Stack(pages),
-		ui:VGroup { Weight = 0, Spacing = 8, MinimumSize = { 384, 10 }, MaximumSize = { 384, 4000 },
+		ui:VGroup { Weight = 0, Spacing = 8, MinimumSize = { 412, 10 }, MaximumSize = { 412, 4000 },
 			ui:Button { ID = "Preview", Weight = 0, Flat = true, StyleSheet = "border: none; background: #111113; padding: 0px;", IconSize = { 384, 216 }, MinimumSize = { 384, 216 }, MaximumSize = { 384, 216 } },
-			ui:Label { ID = "Name", Weight = 0, StyleSheet = "font-size: 20px; font-weight: bold;" },
+			ui:Label { ID = "Name", Weight = 0, StyleSheet = "font-size: 20px;" },
 			ui:Label { ID = "About", Weight = 0, WordWrap = true },
 			ui:Label { Text = "Your words (leave empty to keep the example)", Weight = 0 },
 			ui:TextEdit { ID = "Words", Weight = 1, AcceptRichText = false, PlaceholderText = "Type here" },
@@ -212,7 +212,7 @@ end
 local function choose(n)
 	for i in ipairs(DATA.styles) do it["Style" .. i].Checked = i == n end
 	current, frame = DATA.styles[n], 0
-	it.Name.Text, it.About.Text, it.Message.Text = current.title, current.about, ""
+	it.Name.Text, it.About.Text, it.Message.Text = "<b>" .. current.title .. "</b>", current.about, ""
 	picture()
 end
 local function open(g)

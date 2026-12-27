@@ -4,6 +4,7 @@ import os, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, HERE + '/test']
 import build, library, render, samples
+from PIL import ImageChops
 OUT = HERE + '/dist/Snap Type'
 W, H, STEP, LEN = 384, 216, 2, 84
 ABOUT = {'Snap Type': 'Plain text with every control. Start here to make your own.', 'Snap Type - Torn Paper': 'Letters with torn paper edges.', 'Snap Type - Caption Pop': 'Bold yellow words that pop in.',
@@ -15,6 +16,16 @@ GROUPS = [('Talking', ['Captions']), ('Hand drawn', ['Drawn']), ('Money', ['Mone
 
 def lua(v): return build.q(v) if isinstance(v, str) else build.num(v)
 def table(d): return '{ ' + ', '.join('%s = %s' % (k, lua(v)) for k, v in d.items()) + ' }'
+
+def closer(im):
+    """small text is shown from nearby, so it can be read on the buttons"""
+    box = ImageChops.difference(im, render.Image.new('RGB', im.size, im.getpixel((2, 2)))).convert('L').point(lambda v: 255 * (v > 24)).getbbox()
+    if not box: return im
+    w = min(W, max((box[2] - box[0]) * 1.2, (box[3] - box[1]) * 1.35 * W / H, W * 0.42))
+    if box[2] - box[0] > 0.98 * W and box[3] - box[1] < 0.2 * H: w = W * 0.4  # a tape that runs across the picture
+    h, cx, cy = w * H / W, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    x, y = min(max(cx - w / 2, 0), W - w), min(max(cy - h / 2, 0), H - h)
+    return im.resize((W, H), render.Image.LANCZOS, (x, y, x + w, y + h))
 
 def main():
     ctl = build.controls(); anim = {n: i for i, n in enumerate(next(c for c in ctl if c.get('id') == 'InAnim')['items'])}
@@ -41,5 +52,5 @@ def main():
     for n, t, raw in render.run(jobs, 'gallery', bg=color)[1]:
         d = f'{OUT}/previews/{samples.slug(n)}'; os.makedirs(d, exist_ok=True)
         im = render.Image.frombytes('RGB', (W, H), raw); im.save('%s/%02d.jpg' % (d, t // STEP), quality=82)
-        if t == 48: im.save(f'{OUT}/pictures/{samples.slug(n)}.jpg', quality=88)
+        if t == 48: closer(im).save(f'{OUT}/pictures/{samples.slug(n)}.jpg', quality=88)
 if __name__ == '__main__': main()
