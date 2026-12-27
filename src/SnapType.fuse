@@ -80,74 +80,74 @@ local function mPersp(p) return { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, p, 0, 0, 0, 1
 -- The Out animation runs the same function backwards.
 ------------------------------------------------------------------------------
 local ANIMS = {
-	"None", "Fade", "Slide", "Typewriter", "3D Rotate", "Scale", "Ink Bleed", "Flicker", "Hacked", "Blur",
-	"Grow Rotate", "Tracking", "Skew", "Bounce", "Wave", "Elastic", "Swing", "Fold", "Spin", "Squeeze",
-	"Jitter", "Converge", "Smear", "Snap", "Roll", "Outline", "Wipe", "Ghost", "Cascade", "Fly In",
-	"Orbit", "Scatter", "Dissolve", "Ripple", "Glitch", "Zoom Blur", "Baseline", "Zigzag", "Squash", "Blinds",
-	"Unstack", "Push", "Stamp",
+	"None", "Soft Fade", "Glide", "Typed Out", "Flip Card", "Grow", "Ink Soak", "Faulty Light", "Code Breaker", "Into Focus",
+	"Twist Up", "Pull Together", "Lean In", "Drop and Bounce", "Sea Wave", "Rubber Band", "Hanging Sign", "Paper Flap", "Full Turn", "Thin to Wide",
+	"Nervous", "From Both Sides", "Speed Streak", "Pop", "Behind a Line", "Outline First", "Curtain", "Echo Trail", "Tumble", "Past the Camera",
+	"Circle In", "Scattered", "Crumble", "From the Middle", "Broken Signal", "Zoom Punch", "Stand Up", "Up and Down", "Jelly", "Window Slats",
+	"Unpile", "Push", "Stamp",
 }
 
 local A = {}
 
-A["Fade"] = function(s, v) s.a = s.a * smooth(v) end
+A["Soft Fade"] = function(s, v) s.a = s.a * smooth(v) end
 
-A["Slide"] = function(s, v, u)
+A["Glide"] = function(s, v, u)
 	local q = 1 - outExpo(v)
 	s.dx = s.dx + u.dx * u.dist * 1.1 * q
 	s.dy = s.dy + u.dy * u.dist * 1.1 * q
 	s.a = s.a * clamp(v * 3, 0, 1)
 end
 
-A["Typewriter"] = function(s, v) if v <= 0 then s.a = 0 end end
+A["Typed Out"] = function(s, v) if v <= 0 then s.a = 0 end end
 
-A["3D Rotate"] = function(s, v, u)
+A["Flip Card"] = function(s, v, u)
 	local q = 1 - outBack(v, 1.3)
 	if u.dy ~= 0 then s.rx = s.rx - 95 * u.dy * q else s.ry = s.ry + 95 * u.dx * q end
 	s.a = s.a * clamp(v * 4, 0, 1)
 end
 
-A["Scale"] = function(s, v)
+A["Grow"] = function(s, v)
 	local k = max(0, outBack(v))
 	s.sx, s.sy = s.sx * k, s.sy * k
 	s.a = s.a * clamp(v * 5, 0, 1)
 end
 
-A["Ink Bleed"] = function(s, v, u)
+A["Ink Soak"] = function(s, v, u)
 	local q = 1 - v
 	s.ink = max(s.ink, q)
 	s.blur = s.blur + 0.10 * u.em * q
 	s.a = s.a * clamp(v * 6, 0, 1)
 end
 
-A["Flicker"] = function(s, v, u)
+A["Faulty Light"] = function(s, v, u)
 	local r = u.step(1)
 	if r > 0.25 + v * 0.8 then s.a = s.a * (u.step(2) > 0.6 and 0.25 or 0) end
 end
 
-A["Hacked"] = function(s, v, u)
+A["Code Breaker"] = function(s, v, u)
 	if v < 0.85 then s.scramble = floor(u.t * 18) + 1 end
 	s.a = s.a * clamp(v * 8, 0, 1)
 end
 
-A["Blur"] = function(s, v, u)
+A["Into Focus"] = function(s, v, u)
 	local q = 1 - outCubic(v)
 	s.blur = s.blur + 0.28 * u.em * u.amount * q
 	s.a = s.a * smooth(v * 1.3)
 end
 
-A["Grow Rotate"] = function(s, v, u)
+A["Twist Up"] = function(s, v, u)
 	local k = max(0, outBack(v, 1.4))
 	s.sx, s.sy = s.sx * k, s.sy * k
 	s.rz = s.rz + 80 * (1 - outBack(v, 1.4)) * (u.dx > 0 and -1 or 1)
 	s.a = s.a * clamp(v * 5, 0, 1)
 end
 
-A["Tracking"] = function(s, v, u)
+A["Pull Together"] = function(s, v, u)
 	s.dx = s.dx + u.rx * 0.9 * u.amount * (1 - outExpo(u.vg))
 	s.a = s.a * smooth(v)
 end
 
-A["Skew"] = function(s, v, u)
+A["Lean In"] = function(s, v, u)
 	local q = 1 - outBack(v, 1.6)
 	local d = u.dx ~= 0 and u.dx or 1
 	s.skew = s.skew - 0.9 * d * q
@@ -155,34 +155,34 @@ A["Skew"] = function(s, v, u)
 	s.a = s.a * clamp(v * 3, 0, 1)
 end
 
-A["Bounce"] = function(s, v, u)
+A["Drop and Bounce"] = function(s, v, u)
 	local q = 1 - outBounce(v)
 	s.dx = s.dx + u.dx * u.dist * 1.4 * q
 	s.dy = s.dy + u.dy * u.dist * 1.4 * q
 	s.a = s.a * clamp(v * 5, 0, 1)
 end
 
-A["Wave"] = function(s, v, u)
+A["Sea Wave"] = function(s, v, u)
 	local q = (1 - v) * (1 - v)
 	s.dy = s.dy + sin(v * pi * 3.5) * 0.75 * u.dist * q * (u.dy > 0 and 1 or -1)
 	s.rz = s.rz + cos(v * pi * 3.5) * 14 * q
 	s.a = s.a * clamp(v * 4, 0, 1)
 end
 
-A["Elastic"] = function(s, v)
+A["Rubber Band"] = function(s, v)
 	local e = outElastic(v)
 	s.sx = s.sx * max(0, e)
 	s.sy = s.sy * max(0, 2 * outCubic(v) - e)
 	s.a = s.a * clamp(v * 6, 0, 1)
 end
 
-A["Swing"] = function(s, v, u)
+A["Hanging Sign"] = function(s, v, u)
 	s.pvy = 1
 	s.rz = s.rz + 75 * cos(v * pi * 3.5) * exp(-4.2 * v) * (1 - v) * (u.dx > 0 and -1 or 1)
 	s.a = s.a * clamp(v * 4, 0, 1)
 end
 
-A["Fold"] = function(s, v, u)
+A["Paper Flap"] = function(s, v, u)
 	-- hinged on one edge, like a paper flap
 	local q = 1 - outCubic(v)
 	if u.dx ~= 0 then
@@ -195,7 +195,7 @@ A["Fold"] = function(s, v, u)
 	s.a = s.a * clamp(v * 6, 0, 1)
 end
 
-A["Spin"] = function(s, v, u)
+A["Full Turn"] = function(s, v, u)
 	local e = outExpo(v)
 	local k = 0.2 + 0.8 * e
 	s.sx, s.sy = s.sx * k, s.sy * k
@@ -203,14 +203,14 @@ A["Spin"] = function(s, v, u)
 	s.a = s.a * clamp(v * 4, 0, 1)
 end
 
-A["Squeeze"] = function(s, v)
+A["Thin to Wide"] = function(s, v)
 	local e = outBack(v, 2.4)
 	s.sx = s.sx * max(0.001, e)
 	s.sy = s.sy * (1 + 0.7 * (1 - outCubic(v)))
 	s.a = s.a * clamp(v * 5, 0, 1)
 end
 
-A["Jitter"] = function(s, v, u)
+A["Nervous"] = function(s, v, u)
 	local q = 1 - v
 	s.dx = s.dx + (u.step(1) - 0.5) * 0.9 * u.dist * q
 	s.dy = s.dy + (u.step(2) - 0.5) * 0.9 * u.dist * q
@@ -218,7 +218,7 @@ A["Jitter"] = function(s, v, u)
 	s.a = s.a * clamp(v * 6, 0, 1)
 end
 
-A["Converge"] = function(s, v, u)
+A["From Both Sides"] = function(s, v, u)
 	local q = 1 - outExpo(v)
 	local side = u.rx < 0 and -1 or 1
 	if u.dx ~= 0 or u.n > 1 then s.dx = s.dx + side * (2.2 * u.dist + abs(u.rx) * 0.5) * q
@@ -227,7 +227,7 @@ A["Converge"] = function(s, v, u)
 	s.a = s.a * clamp(v * 2.5, 0, 1)
 end
 
-A["Smear"] = function(s, v, u)
+A["Speed Streak"] = function(s, v, u)
 	local q = 1 - outExpo(v)
 	if u.dx ~= 0 then
 		s.sx = s.sx * (1 + 2.2 * q) s.bx = s.bx + 0.5 * u.em * q
@@ -239,7 +239,7 @@ A["Smear"] = function(s, v, u)
 	s.a = s.a * clamp(v * 3, 0, 1)
 end
 
-A["Snap"] = function(s, v, u)
+A["Pop"] = function(s, v, u)
 	-- lands in the first third, overshoots, then sits still
 	local w = clamp(v * 2.2, 0, 1)
 	local q = 1 - outBack(w, 3.2)
@@ -251,7 +251,7 @@ A["Snap"] = function(s, v, u)
 	s.a = s.a * clamp(v * 10, 0, 1)
 end
 
-A["Roll"] = function(s, v, u)
+A["Behind a Line"] = function(s, v, u)
 	-- slides out from behind an invisible edge
 	local q = 1 - outExpo(v)
 	s.dx = s.dx + u.dx * (u.x1 - u.x0 + 0.1 * u.em) * q
@@ -259,13 +259,13 @@ A["Roll"] = function(s, v, u)
 	s.cell = true
 end
 
-A["Outline"] = function(s, v)
+A["Outline First"] = function(s, v)
 	s.line = max(s.line, 1 - smooth((v - 0.65) / 0.35))
 	s.fill = s.fill * smooth((v - 0.5) / 0.5)
 	s.a = s.a * smooth(v * 2.5)
 end
 
-A["Wipe"] = function(s, v, u)
+A["Curtain"] = function(s, v, u)
 	local e = outCubic(v)
 	if u.dx < 0 then s.clip = { u.x0, u.y0, u.x0 + (u.x1 - u.x0) * e, u.y1 }
 	elseif u.dx > 0 then s.clip = { u.x1 - (u.x1 - u.x0) * e, u.y0, u.x1, u.y1 }
@@ -273,7 +273,7 @@ A["Wipe"] = function(s, v, u)
 	else s.clip = { u.x0, u.y0, u.x1, u.y0 + (u.y1 - u.y0) * e } end
 end
 
-A["Ghost"] = function(s, v, u)
+A["Echo Trail"] = function(s, v, u)
 	-- pale copies trail behind and catch up
 	local q = 1 - outCubic(v)
 	s.dx = s.dx + u.dx * u.dist * 0.9 * q
@@ -285,7 +285,7 @@ A["Ghost"] = function(s, v, u)
 	end
 end
 
-A["Cascade"] = function(s, v, u)
+A["Tumble"] = function(s, v, u)
 	local q = 1 - outBack(v, 1.2)
 	s.dx = s.dx + u.dx * u.dist * 1.7 * q
 	s.dy = s.dy + u.dy * u.dist * 1.7 * q
@@ -293,7 +293,7 @@ A["Cascade"] = function(s, v, u)
 	s.a = s.a * clamp(v * 2.5, 0, 1)
 end
 
-A["Fly In"] = function(s, v, u)
+A["Past the Camera"] = function(s, v, u)
 	-- comes past the camera
 	local q = 1 - outExpo(v)
 	local k = 1 + 3.2 * u.amount * q
@@ -304,7 +304,7 @@ A["Fly In"] = function(s, v, u)
 	s.a = s.a * smooth(v * 2.2)
 end
 
-A["Orbit"] = function(s, v, u)
+A["Circle In"] = function(s, v, u)
 	local q = 1 - outCubic(v)
 	local a = q * pi * 1.15
 	local x, y = u.rx, u.ry + 1.7 * u.dist * q
@@ -315,7 +315,7 @@ A["Orbit"] = function(s, v, u)
 	s.a = s.a * clamp(v * 3, 0, 1)
 end
 
-A["Scatter"] = function(s, v, u)
+A["Scattered"] = function(s, v, u)
 	local q = 1 - outExpo(v)
 	local ang, r = u.rnd(1) * 2 * pi, (1.6 + 2.2 * u.rnd(2)) * u.dist
 	s.dx = s.dx + cos(ang) * r * q
@@ -324,9 +324,9 @@ A["Scatter"] = function(s, v, u)
 	s.a = s.a * clamp(v * 3, 0, 1)
 end
 
-A["Dissolve"] = function(s, v) s.dis = max(s.dis, 1 - v) end
+A["Crumble"] = function(s, v) s.dis = max(s.dis, 1 - v) end
 
-A["Ripple"] = function(s, v, u)
+A["From the Middle"] = function(s, v, u)
 	-- a ring that runs out from the middle of the text
 	local q = (1 - v) * (1 - v)
 	local k = 1 + 0.55 * sin(v * pi * 3) * q
@@ -335,13 +335,13 @@ A["Ripple"] = function(s, v, u)
 	s.a = s.a * clamp(v * 5, 0, 1)
 end
 
-A["Glitch"] = function(s, v, u)
+A["Broken Signal"] = function(s, v, u)
 	s.glitch = max(s.glitch, 1 - u.vg)
 	if u.step(1) < 0.35 * (1 - v) then s.a = 0 end
 	s.dx = s.dx + (u.step(2) > 0.7 and (u.step(3) - 0.5) or 0) * 0.8 * u.dist * (1 - v)
 end
 
-A["Zoom Blur"] = function(s, v, u)
+A["Zoom Punch"] = function(s, v, u)
 	-- copies at growing sizes around the middle of the text
 	local q = 1 - outExpo(v)
 	local k = 1 + 1.1 * u.amount * q
@@ -355,13 +355,13 @@ A["Zoom Blur"] = function(s, v, u)
 	s.a = s.a * smooth(v * 2.2)
 end
 
-A["Baseline"] = function(s, v)
+A["Stand Up"] = function(s, v)
 	s.pvy = -1
 	s.sy = s.sy * max(0.001, outBack(v, 1.7))
 	s.a = s.a * clamp(v * 8, 0, 1)
 end
 
-A["Zigzag"] = function(s, v, u)
+A["Up and Down"] = function(s, v, u)
 	local q = 1 - outBack(v, 1.4)
 	local side = u.i % 2 == 0 and 1 or -1
 	if u.dx ~= 0 then s.dx = s.dx + side * u.dist * 1.3 * q else s.dy = s.dy + side * u.dist * 1.3 * q end
@@ -369,7 +369,7 @@ A["Zigzag"] = function(s, v, u)
 	s.a = s.a * clamp(v * 3, 0, 1)
 end
 
-A["Squash"] = function(s, v, u)
+A["Jelly"] = function(s, v, u)
 	-- drops, flattens on the floor, springs back
 	s.pvy = -1
 	if v < 0.4 then
@@ -384,9 +384,9 @@ A["Squash"] = function(s, v, u)
 	s.a = s.a * clamp(v * 8, 0, 1)
 end
 
-A["Blinds"] = function(s, v) s.blinds = smooth(v) end
+A["Window Slats"] = function(s, v) s.blinds = smooth(v) end
 
-A["Unstack"] = function(s, v, u)
+A["Unpile"] = function(s, v, u)
 	-- everything starts piled up in the middle and spreads out
 	local q = 1 - outBack(v, 1.1)
 	s.dx = s.dx - u.rx * q
@@ -414,7 +414,7 @@ A["Stamp"] = function(s, v, u)
 end
 
 -- how far units overlap in time. Typewriter and friends need clean steps.
-local STAGGER = { ["Typewriter"] = 0.999, ["Hacked"] = 0.65, ["Unstack"] = 0.25, ["Push"] = 0.7 }
+local STAGGER = { ["Typed Out"] = 0.999, ["Code Breaker"] = 0.65, ["Unpile"] = 0.25, ["Push"] = 0.7 }
 
 ------------------------------------------------------------------------------
 -- text layout
@@ -897,8 +897,8 @@ local function frame(tfm, p)
 	local rank = rankUnits(units, p.order, p.seed)
 	local rankOut = p.orderOut == 5 and rank or rankUnits(units, p.orderOut, p.seed + 3)
 	-- a ripple always runs out from the middle
-	if p.animIn == "Ripple" then rank = rankUnits(units, 2, 0) end
-	if p.animOut == "Ripple" then rankOut = rankUnits(units, 3, 0) end
+	if p.animIn == "From the Middle" then rank = rankUnits(units, 2, 0) end
+	if p.animOut == "From the Middle" then rankOut = rankUnits(units, 3, 0) end
 
 	local Tin = p.animIn == "None" and 0 or p.tin
 	local Tout = p.animOut == "None" and 0 or p.tout
@@ -991,14 +991,14 @@ local function frame(tfm, p)
 				u.dx, u.dy = d[1], d[2]
 				u.vg = clamp(t / Tin, 0, 1)
 				-- these two follow the whole text, not only this unit
-				if v < 1 or p.animIn == "Tracking" or p.animIn == "Glitch" then A[p.animIn](s, v, u) end
+				if v < 1 or p.animIn == "Pull Together" or p.animIn == "Broken Signal" then A[p.animIn](s, v, u) end
 			end
 		end
 		if live and Tout > 0 and t > D - Tout then
 			local to = t - (D - Tout)
 			local v = 1 - progress(to, Tout, rankOut[i], p.animOut)
 			if v <= 0 then live = false
-			elseif v < 1 or p.animOut == "Tracking" or p.animOut == "Glitch" then
+			elseif v < 1 or p.animOut == "Pull Together" or p.animOut == "Broken Signal" then
 				local d = DIRS[p.dirOut]
 				u.dx, u.dy = d[1], d[2]
 				u.vg = 1 - clamp(to / Tout, 0, 1)
@@ -1182,12 +1182,12 @@ local function frame(tfm, p)
 	end
 
 	-- typing cursor: solid while it types, then two blinks
-	if p.cursor and (p.animIn == "Typewriter" or p.animOut == "Typewriter") and p.by ~= 3 then
+	if p.cursor and (p.animIn == "Typed Out" or p.animOut == "Typed Out") and p.by ~= 3 then
 		local on, at = false, nil
-		if p.animIn == "Typewriter" and t <= Tin + 1.2 then
+		if p.animIn == "Typed Out" and t <= Tin + 1.2 then
 			on = t < Tin or floor((t - Tin) / 0.3) % 2 == 1
 			at = lastShown
-		elseif p.animOut == "Typewriter" and t > D - Tout then
+		elseif p.animOut == "Typed Out" and t > D - Tout then
 			on, at = true, lastShown
 		end
 		if on then

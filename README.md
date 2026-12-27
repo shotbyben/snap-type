@@ -1,6 +1,6 @@
 # Snap Type
 
-Animated text for DaVinci Resolve: 42 In and 42 Out animations that move letters, words, lines or the whole text.
+Animated text for DaVinci Resolve: 42 ways in and 42 ways out that move letters, words, lines or the whole text.
 Edit page: Effects > Titles > Ben Mazur > Snap Type (the main title and nine ready-made looks).
 
 - `src/SnapType.fuse` is the whole plugin: controls, animations, layout (Hebrew included) and the GPU looks.
