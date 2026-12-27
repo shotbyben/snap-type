@@ -22,7 +22,10 @@ PLAIN = 'Snap Type'
 PLAIN_VALUES = {'StyledText': 'Your Text', 'Font': 'Hanken Grotesk', 'Style': 'ExtraBold', 'Size': 0.12, 'LetterSpace': -0.03}
 SHORT = {'Talking videos': 'Talking', 'Clients and brands': 'Clients', 'Travel and film': 'Travel', 'Money and crypto': 'Money',
     'News and politics': 'News', 'Sport and street': 'Sport', 'Hand made': 'Hand made'}
-def names(L): return {'%s - %s' % (SHORT[x['group']], n): x for g in SHORT for n, x in L.items() if x['group'] == g}
+def groups(L):
+    """group -> the short name in front of its titles; a group of your own keeps its name"""
+    return dict(SHORT, **{x['group']: x['group'] for x in L.values() if x['group'] not in SHORT})
+def names(L): return {'%s - %s' % (s, n): x for g, s in groups(L).items() for n, x in L.items() if x['group'] == g}
 
 def q(s): return '"' + s.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') + '"'
 def num(v): return ('%.6f' % v).rstrip('0').rstrip('.') if isinstance(v, float) else str(v)
@@ -206,7 +209,7 @@ def lua(v):
 def main():
     ctl = controls()
     anim = {n: i for i, n in enumerate(next(c for c in ctl if c.get('id') == 'InAnim')['items'])}
-    L = names(styles.every(anim)); assert len(L) == len(styles.every(anim)), 'a style has an unknown group'
+    L = names(styles.every(anim))
     dist = os.path.join(HERE, 'dist'); shutil.rmtree(dist, ignore_errors=True); os.makedirs(dist + '/Titles'); os.makedirs(dist + '/Fuses')
     shutil.copy(HERE + '/src/SnapType.fuse', dist + '/Fuses/')
     out = {PLAIN: title(ctl, PLAIN_VALUES, PLAIN)}

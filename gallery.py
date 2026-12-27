@@ -12,7 +12,7 @@ PLAIN = styles.S('Plain text with every control. Start here to make your own.', 
 def table(d): return '{ ' + ', '.join('%s = %s' % (k, build.lua(v)) for k, v in d.items()) + ' }'
 def main():
     ctl = build.controls(); anim = {n: i for i, n in enumerate(next(c for c in ctl if c.get('id') == 'InAnim')['items'])}
-    L = build.names(styles.every(anim)); L[build.PLAIN] = PLAIN; names = list(L); q = build.q
+    S = styles.every(anim); L = build.names(S); L[build.PLAIN] = PLAIN; names = list(L); q = build.q
     # what a style sets when it is given to a title that is already there. The words and the place stay.
     keep = build.HIDDEN | {'StyledText', 'WordTimes', 'Center'}
     defaults = {c['id']: c['def'] for c in ctl if c.get('type') == 'Number' and c['id'] not in keep}
@@ -27,7 +27,7 @@ def main():
             values = ', values = ' + table({k: v for k, v in build.bare(layers[0], 0).items() if k not in keep}) if len(layers) == 1 else ''
             f.write('{ name = %s, title = %s, file = %s, about = %s, texts = { %s }%s },\n' % (q(n), q(n.split(' - ')[-1]), q(look.slug(n)), q(L[n]['about']), ', '.join(texts), values))
         f.write('},\ngroups = {\n')
-        for g, short in build.SHORT.items(): f.write('{ name = %s, %s },\n' % (q(g), ', '.join(str(i) for i, n in enumerate(names, 1) if n.startswith(short + ' - ') or (short == 'Talking' and n == build.PLAIN))))
+        for g, short in build.groups(S).items(): f.write('{ name = %s, %s },\n' % (q(g), ', '.join(str(i) for i, n in enumerate(names, 1) if n.startswith(short + ' - ') or (short == 'Talking' and n == build.PLAIN))))
         f.write('},\n}\n')
     jobs = os.path.join(os.environ['SNAP_TMP'], 'gallery.lua')
     look.jobs(L, range(0, LEN, STEP), ['wide'], jobs, {'wide': (W, H)})

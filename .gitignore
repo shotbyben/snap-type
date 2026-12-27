@@ -3,3 +3,5 @@ fonts/*.ttf
 __pycache__/
 .DS_Store
 fonts/lib/
+fonts/own/
+styles/own*.py

@@ -37,6 +37,7 @@ in a folder, point `SNAP_PHOTOS` to it, and a style's `photo:NAME` background us
 
 ## Good to know
 
+- Your own fonts go in `fonts/own/` and styles that need them in `styles/own.py`. Git ignores both, and their titles get a group of their own.
 - New controls are off by default and new animations go at the end of the list, so old titles never change.
 - `test/live.fuse` runs the plugin from disk on every frame while you work on it. Fill in SRC and LOG.
 - Learned in Resolve 21.2: `Image:Blur` sees an empty picture after a GPU step (so the blur is a GPU kernel), alpha in `ChannelStyle.Color`

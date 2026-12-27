@@ -48,6 +48,9 @@ def main(out):
                 if f['name'].getDebugName(4) == full: dump(f, name, out)
     lib = os.path.join(fonts, 'lib') + '/'
     jobs = [(lib + f, None, out) for f in sorted(os.listdir(lib)) if f.endswith('.ttf')]
+    # fonts/own: your own fonts, never part of the repository
+    own = os.path.join(fonts, 'own') + '/'
+    if os.path.isdir(own): jobs += [(own + f, None, out) for f in sorted(os.listdir(own)) if f.endswith('.ttf')]
     # Rubik stands in for the system fonts away from the Mac, and for the font of the older test jobs
     jobs += [(lib + 'Rubik_wght_900.ttf', ['Heebo Black'], out)] + ([] if mac else [(lib + 'Rubik_wght_700.ttf', ['Helvetica Neue', 'Arial Hebrew'], out)])
     with ProcessPoolExecutor() as ex: list(ex.map(job, jobs))
