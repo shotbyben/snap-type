@@ -675,7 +675,7 @@ local function arrange(tfm, p)
 			local cp = cps[i]
 			if rtl and dirs[i] == "R" and MIRROR[cp] then cp = MIRROR[cp] end
 			local mk = kind[i]
-			local face = mk == 1 and p.tfm2 or tfm
+			local face = mk == 1 and p.tfm2 or mk == 2 and p.tfm3 or tfm
 			local z = mk == 1 and p.accSize or mk == 2 and p.smallSize or 1
 			local digit = cp >= 48 and cp <= 57
 			local w = face:CharacterWidth(cp) * 10 * S * z
@@ -715,11 +715,13 @@ local function arrange(tfm, p)
 		blockH = blockH + row.drop
 	end
 	local y = p.cy + blockH / 2
+	local block = 0
+	for _, row in ipairs(L.rows) do block = max(block, row.width * row.s * row.wx) end
 	for _, row in ipairs(L.rows) do
 		y = y - row.drop
 		local f = row.s * row.wx
 		local x = row.width * f
-		local shift = p.align == 0 and 0 or (p.align == 1 and -x / 2 or -x)
+		local shift = p.align == 0 and 0 or (p.align == 1 and -x / 2 or p.align == 2 and -x or row.rtl and block / 2 - x or -block / 2)
 		row.y = y
 		for _, c in ipairs(row) do
 			c.x, c.w, c.y, c.s, c.wx, c.cap = c.x * f + shift + p.cx, c.w * f, y, row.s * c.z, row.wx, cap * row.s * c.z
@@ -747,7 +749,9 @@ local function layout(tfm, p)
 		p.text, p.slowSpread = p.fullText, 0
 		local w = arrange(tfm, p).widest
 		p.text, p.slowSpread = text, spread
-		if w > 0.88 then p.size = p.size * 0.88 / w end
+		-- drawings around the words need room too
+		local room = p.strip > 0 and (p.stripShape == 6 or p.stripShape >= 9) and 0.74 or 0.88
+		if w > room then p.size = p.size * room / w end
 	end
 	return arrange(tfm, p)
 end
@@ -861,6 +865,7 @@ end
 ------------------------------------------------------------------------------
 -- one frame: works out every drawing step, draws nothing itself
 ------------------------------------------------------------------------------
+local MIXED = { 1, 0.5, 0.25, 0.75 } -- key, small, plus and minus colours
 local SCRAMBLE = {}
 for c in ("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&@$<>/=+*?"):gmatch(".") do SCRAMBLE[#SCRAMBLE + 1] = c:byte() end
 local SCRAMBLE_HE = {}
@@ -906,9 +911,16 @@ local function frame(tfm, p)
 		for i, at in ipairs(p.wordAt) do if t >= at - 1e-4 then now, since = i, t - at end end
 	end
 	for _, c in ipairs(L.letters) do
-		local b = wordBox[c.word] or { x0 = 1e9, x1 = -1e9, y0 = c.y, y1 = c.y, mark = c.mark }
+		local b = wordBox[c.word] or { x0 = 1e9, x1 = -1e9, y0 = c.y, y1 = c.y, mark = c.mark, line = c.line, first = c.word }
 		b.x0, b.x1, b.y1 = min(b.x0, c.x - c.w / 2), max(b.x1, c.x + c.w / 2), max(b.y1, c.y + c.cap)
 		wordBox[c.word] = b
+	end
+
+	-- time since the line that is being said began
+	local function since0(box)
+		local first = 1e9
+		for w, b in pairs(wordBox) do if b.line == box.line then first = min(first, w) end end
+		return max(0, t - (p.wordAt[first] or 0))
 	end
 
 	local function progress(time, T, r, anim)
@@ -972,9 +984,9 @@ local function frame(tfm, p)
 		local live = true
 		if Tin > 0 then
 			local v = progress(t, Tin, rank[i], p.animIn)
-			if p.cap == 4 and p.by == 1 and p.wordAt then v = clamp((t - (p.wordAt[g.letters[1].word] or 0) + 0.03) / min(Tin, 0.4), 0, 1) end
+			if p.cap >= 4 and p.by == 1 and p.wordAt then v = clamp((t - (p.wordAt[g.letters[1].word] or 0) + 0.03) / min(Tin, 0.4), 0, 1) end
 			if v <= 0 then live = false
-			elseif v < 1 or t < Tin and p.cap ~= 4 then
+			elseif v < 1 or t < Tin and p.cap < 4 then
 				local d = DIRS[p.dirIn]
 				u.dx, u.dy = d[1], d[2]
 				u.vg = clamp(t / Tin, 0, 1)
@@ -1027,8 +1039,10 @@ local function frame(tfm, p)
 					local cp = c.cp
 					local dim, pop = 1, 0
 					if p.cap == 3 and c.word > now then dim = 0.28 end
+					if p.cap == 5 and wordBox[now] and c.line < wordBox[now].line then dim = 1 - 0.6 * smooth(since0(wordBox[now]) / 0.25) end
 					if p.cap > 0 and c.word == now then pop = p.capPop * outBack(clamp(since / 0.18, 0, 1), 2) end
-					local code = c.mark == 1 and 1 or c.sign == 1 and 0.33 or c.sign == 2 and 0.66 or 0
+					local code = c.mark == 1 and 1 or c.sign == 1 and 0.25 or c.sign == 2 and 0.75 or c.mark == 2 and p.smallTint and 0.5 or 0
+					if p.mixed == 1 or p.mixed == 2 and c.mark == 1 then code = MIXED[c.i % 4 + 1] end
 					if p.cap == 1 or p.cap == 2 then code = c.word == now and 1 or 0 end
 					if s.scramble then
 						local set = direction(cp) == "R" and SCRAMBLE_HE or SCRAMBLE
@@ -1122,7 +1136,7 @@ local function frame(tfm, p)
 		out.strips = {}
 		local boxes, at = {}, {}
 		for _, c in ipairs(p.cap == 2 and {} or L.letters) do
-			local id = p.strip == 1 and c.line or p.strip == 2 and c.word or p.strip == 4 and (c.mark == 1 and c.line * 1000 + (c.markRun or 0)) or p.strip == 3 and 1
+			local id = p.strip == 1 and c.line or p.strip == 2 and c.word or p.strip == 4 and (c.mark == 1 and c.line * 1000 + (c.markRun or 0)) or p.strip == 5 and (c.mark == 2 and c.line) or p.strip == 3 and 1
 			if id then
 			local b = at[id]
 			if not b then
@@ -1154,14 +1168,15 @@ local function frame(tfm, p)
 				local e = L.em * (0.5 + 0.5 * b.big)
 				local px, py = p.stripPad * e, p.stripPad * e * 0.55
 				local x0, x1, y0, y1 = b.x0 - px, b.x1 + px, b.y0 - py, b.y1 + py
-				if b.rtl then x0 = x1 - (x1 - x0) * open else x1 = x0 + (x1 - x0) * open end
+				if p.stripShape >= 6 then -- pen drawings open along their own line
+				elseif b.rtl then x0 = x1 - (x1 - x0) * open else x1 = x0 + (x1 - x0) * open end
 				local mx, my = (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2
 				if p.stripShape == 1 then y1 = b.y0 - 0.1 * e y0 = y1 - 0.13 * e
 				elseif p.stripShape == 4 then y0 = my - 0.07 * e y1 = my + 0.07 * e end
 				local tilt = (hash(i, 5.3, p.seed) - 0.5) * 2 * p.stripTilt * 7
 				local m = mul(mul(mMove(-mx, -my), mRotZ(tilt)), mMove(mx, my))
 				if textMove then m = mul(m, textMove) end
-				out.strips[#out.strips + 1] = { x0 = x0, y0 = y0, x1 = x1, y1 = y1, e = e, m = m, rtl = b.rtl, open = open, bx0 = b.x0 - px, bx1 = b.x1 + px, kind = p.stripShape, seed = p.seed * 7 + i * 13 + boil * 3.1, alt = (i - 1) % 2 }
+				out.strips[#out.strips + 1] = { x0 = x0, y0 = y0, x1 = x1, y1 = y1, e = e, m = m, rtl = b.rtl, open = open, bx0 = b.x0 - px, bx1 = b.x1 + px, t = t, kind = p.stripShape, seed = p.seed * 7 + i * 13 + boil * 3.1, alt = (i - 1) % 2 }
 			end
 		end
 	end
@@ -1214,6 +1229,7 @@ LookParams = [[
 	float acc[4];
 	float up[4];
 	float down[4];
+	float small[4];
 	float depth[4];
 	float depCol[4];
 	int size[2];
@@ -1366,9 +1382,10 @@ __KERNEL__ void LookKernel(__CONSTANTREF__ LookParams *params, __TEXTURE2D__ fil
 
 		// key words, gains and losses have their own colours
 		float code = f.w > 0.0005f ? f.z / f.w : 0.0f;
-		if (code > 0.84f) col = to_float3(params->acc[0], params->acc[1], params->acc[2]);
-		else if (code > 0.5f) col = to_float3(params->down[0], params->down[1], params->down[2]);
-		else if (code > 0.17f) col = to_float3(params->up[0], params->up[1], params->up[2]);
+		if (code > 0.875f) col = to_float3(params->acc[0], params->acc[1], params->acc[2]);
+		else if (code > 0.625f) col = to_float3(params->down[0], params->down[1], params->down[2]);
+		else if (code > 0.375f) col = to_float3(params->small[0], params->small[1], params->small[2]);
+		else if (code > 0.125f) col = to_float3(params->up[0], params->up[1], params->up[2]);
 
 		// light sweep: sweep = strength, place, half width, softness (pixels)
 		if (params->sweep[0] > 0.0f) {
@@ -1662,6 +1679,11 @@ function Create()
 	add(self, "AccStyle", "Key Word Style", { LINKID_DataType = "Text", INPID_InputControl = "FontFileControl", IC_ControlGroup = 13, IC_ControlID = 1, INP_Level = 1, INP_DoNotifyChanged = true })
 	slider(self, "AccSize", "Key Word Size", 1, 0.3, 3, { INP_MinAllowed = 0.05 })
 	slider(self, "SmallSize", "Small Word Size", 0.55, 0.2, 1, { INP_MinAllowed = 0.05 })
+	add(self, "SmallFont", "Small Word Font", { LINKID_DataType = "Text", INPID_InputControl = "FontFileControl", IC_ControlGroup = 16, IC_ControlID = 0, INP_Level = 1, INP_DoNotifyChanged = true })
+	add(self, "SmallStyle", "Small Word Style", { LINKID_DataType = "Text", INPID_InputControl = "FontFileControl", IC_ControlGroup = 16, IC_ControlID = 1, INP_Level = 1, INP_DoNotifyChanged = true })
+	check(self, "SmallTint", "Color the Small Words", 0)
+	color(self, "Small", "Small Word Color", 17, 0.35, 0.85, 1)
+	combo(self, "Mixed", "Mixed Letter Colors", 0, { "Off", "All Letters", "Key Words" })
 	check(self, "Signs", "Color + and - Numbers", 0)
 	color(self, "Up", "Plus Color", 14, 0.1, 0.8, 0.45)
 	color(self, "Down", "Minus Color", 15, 0.95, 0.22, 0.25)
@@ -1669,7 +1691,7 @@ function Create()
 
 	self:BeginControlNest("Captions", "NestCap", false, {})
 	slider(self, "PageWords", "Words at a Time (0 = all)", 0, 0, 10, { INP_Integer = true, INP_MinAllowed = 0 })
-	combo(self, "CapMode", "Spoken Word", 0, { "Off", "Color It", "Box Behind It", "Light Up", "Appear" })
+	combo(self, "CapMode", "Spoken Word", 0, { "Off", "Color It", "Box Behind It", "Light Up", "Appear", "Appear, Older Lines Fade" })
 	slider(self, "CapPop", "Spoken Word Pop", 0.08, 0, 0.5)
 	add(self, "WordTimes", "Word Times (seconds)", { LINKID_DataType = "Text", INPID_InputControl = "TextEditControl", TEC_Lines = 1, INPS_DefaultText = "" })
 	self:EndControlNest()
@@ -1685,7 +1707,7 @@ function Create()
 	slider(self, "LetterSpace", "Letter Spacing", 0, -0.2, 1)
 	slider(self, "WordSpace", "Word Spacing", 0, -0.3, 2)
 	slider(self, "LineSpace", "Line Spacing", 0.9, 0.3, 2)
-	combo(self, "Align", "Align", 1, { "Left", "Center", "Right" })
+	combo(self, "Align", "Align", 1, { "Left", "Center", "Right", "Left, Block in the Middle" })
 	self:EndControlNest()
 
 	self:BeginControlNest("Poster", "NestPoster", false, {})
@@ -1704,8 +1726,8 @@ function Create()
 	self:EndControlNest()
 
 	self:BeginControlNest("Paper Strips", "NestStrip", false, {})
-	combo(self, "Strip", "Strips", 0, { "Off", "Behind Lines", "Behind Words", "Behind Everything", "Key Words" })
-	combo(self, "StripShape", "Strip Shape", 0, { "Block", "Underline", "Pill", "Hand Circle", "Cross Out", "Black Out" })
+	combo(self, "Strip", "Strips", 0, { "Off", "Behind Lines", "Behind Words", "Behind Everything", "Key Words", "Small Words" })
+	combo(self, "StripShape", "Strip Shape", 0, { "Block", "Underline", "Pill", "Hand Circle", "Cross Out", "Black Out", "Pen Loop", "Wavy Line", "Arrow", "Sparkles", "Burst Lines" })
 	check(self, "StripCut", "Cut the Text Out", 0)
 	slider(self, "StripDelay", "Strip Delay (seconds)", 0, 0, 3, { INP_MinAllowed = 0 })
 	slider(self, "StripTime", "Strip Speed (seconds)", 0.28, 0.05, 2, { INP_MinAllowed = 0.03 })
@@ -1845,6 +1867,7 @@ local function readParams(self, req)
 	p.curveStyle, p.curve, p.curveY = floor(v("CurveStyle") + 0.5), v("Curve"), v("CurveY")
 	if abs(p.curve) < 0.002 then p.curve = 0 end
 
+	p.smallTint, p.mixed = v("SmallTint") > 0.5, floor(v("Mixed") + 0.5)
 	p.accSize, p.smallSize, p.signs = max(v("AccSize"), 0.05), max(v("SmallSize"), 0.05), v("Signs") > 0.5
 	p.cap, p.capPop, p.pageWords = floor(v("CapMode") + 0.5), v("CapPop"), floor(v("PageWords") + 0.5)
 	p.count, p.countFrom, p.countTime, p.ticker = floor(v("Count") + 0.5), v("CountFrom"), max(v("CountTime"), 0.1), v("Ticker")
@@ -1919,7 +1942,104 @@ local function polygon(pts)
 end
 
 -- a strip of paper. grow = how far the torn rim reaches past the coloured face
+-- a pen line through points, thin at its ends. open = how much of it is drawn
+local function penLine(sh, pts, thick, open, m)
+	local n = #pts
+	local last = clamp(open, 0, 1) * (n - 1) + 1
+	local a, c = {}, {}
+	for i = 1, floor(last) + 1 do
+		local u = min(i, last)
+		local j = min(floor(u), n - 1)
+		local q = u - j
+		local A, B = pts[j], pts[j + 1]
+		local x, y = A[1] + (B[1] - A[1]) * q, A[2] + (B[2] - A[2]) * q
+		local P, N = pts[max(j - 1, 1)], pts[min(j + 2, n)]
+		local dx, dy = N[1] - P[1], N[2] - P[2]
+		local l = max(math.sqrt(dx * dx + dy * dy), 1e-9)
+		local w = thick * (0.45 + 0.55 * sin(clamp((u - 1) / (n - 1), 0.02, 0.98) * pi)) / 2
+		a[#a + 1] = { x - dy / l * w, y + dx / l * w }
+		c[#c + 1] = { x + dy / l * w, y - dx / l * w }
+		if u >= last then break end
+	end
+	if #a < 2 then return end
+	for i = #c, 1, -1 do a[#a + 1] = c[i] end
+	sh:AddShape(polygon(a):TransformOfShape(Matrix4(m)))
+end
+
+-- drawings made with a pen around a word
+local function doodle(b, seed)
+	local sh, e, open = Shape(), b.e, b.open
+	local x0, x1, y0, y1 = b.bx0, b.bx1, b.y0, b.y1
+	local cx, cy, w, h = (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0
+	local side = b.rtl and -1 or 1
+	if b.kind == 6 then
+		-- a loose loop: two turns that do not meet
+		local pts = {}
+		for i = 0, 110 do
+			local q = i / 110
+			local a = 2.2 - q * 2 * pi * 1.85
+			local r = 0.92 + 0.2 * q + 0.05 * sin(q * 11 + seed)
+			pts[#pts + 1] = { cx + side * (w * 0.54 * r * cos(a) + 0.12 * e * (q - 0.5)), cy + h * 0.86 * r * sin(a + 0.14) + 0.1 * e * sin(q * 5) }
+		end
+		penLine(sh, pts, 0.1 * e, open, b.m)
+	elseif b.kind == 7 then
+		local pts, waves = {}, max(3, floor(w / e * 1.7 + 0.5))
+		for i = 0, waves * 14 do
+			local q = i / (waves * 14)
+			pts[#pts + 1] = { cx + side * (q - 0.5) * w, y0 - 0.12 * e + (0.075 + 0.02 * sin(q * 7 + seed)) * e * sin(q * waves * 2 * pi) }
+		end
+		penLine(sh, pts, 0.14 * e, open, b.m)
+	elseif b.kind == 8 then
+		-- swings out from under the word and points down
+		local pts = {}
+		local ax, ay = cx - side * w * 0.3, y0 - 0.1 * e
+		local bx, by = cx + side * w * 0.12, y0 - 1.75 * e
+		local kx, ky = cx - side * (w * 0.3 + 0.75 * e), y0 - 1.35 * e
+		for i = 0, 40 do local q = i / 40 local u = 1 - q pts[#pts + 1] = { u * u * ax + 2 * u * q * kx + q * q * bx, u * u * ay + 2 * u * q * ky + q * q * by } end
+		penLine(sh, pts, 0.1 * e, clamp(open / 0.75, 0, 1), b.m)
+		local tip = clamp((open - 0.75) / 0.25, 0, 1)
+		if tip > 0 then
+			local dx, dy = bx - kx, by - ky
+			local ang = math.atan2(dy, dx)
+			for _, k in ipairs({ 2.55, -2.45 }) do
+				local l = {}
+				for i = 0, 6 do l[#l + 1] = { bx + cos(ang + k) * 0.38 * e * i / 6, by + sin(ang + k) * 0.38 * e * i / 6 } end
+				penLine(sh, l, 0.12 * e, tip, b.m)
+			end
+		end
+	elseif b.kind == 9 then
+		-- small stars that blink, each at its own pace
+		for i, q in ipairs({ { -0.5, 0.75, 0.34 }, { 0.48, 0.82, 0.24 }, { 0.56, -0.42, 0.32 }, { -0.36, -0.72, 0.2 }, { 0.12, 1.02, 0.17 } }) do
+			local on = clamp(open * 1.6 - i * 0.12, 0, 1)
+			local s = q[3] * e * on * (0.62 + 0.38 * sin(b.t * (3.1 + i * 0.7) + i * 2.1 + seed))
+			if s > 0.01 * e then
+				local x, y, pts = cx + q[1] * (w + 0.25 * e), cy + q[2] * (h + 0.1 * e), {}
+				for a = 0, 31 do
+					local c, d = cos(a / 32 * 2 * pi), sin(a / 32 * 2 * pi)
+					local l = (abs(c) ^ 0.55 + abs(d) ^ 0.55) ^ (-1 / 0.55)
+					pts[#pts + 1] = { x + s * l * c * 0.85, y + s * l * d * 1.15 }
+				end
+				sh:AddShape(polygon(pts):TransformOfShape(Matrix4(b.m)))
+			end
+		end
+	else
+		-- short lines that shoot out from the corners
+		for s = -1, 1, 2 do
+			for i = -1, 1 do
+				local a = pi / 2 - s * (0.85 + i * 0.42)
+				local x, y = cx + s * w * 0.5, cy + h * 0.42
+				local l0, l1 = (0.22 + 0.1 * open) * e, (0.22 + (i == 0 and 0.42 or 0.32) * open) * e
+				local l = {}
+				for k = 0, 6 do local r = l0 + (l1 - l0) * k / 6 l[#l + 1] = { x + cos(a) * r, y + sin(a) * r } end
+				if open > 0.05 then penLine(sh, l, 0.1 * e, 1, b.m) end
+			end
+		end
+	end
+	return sh
+end
+
 local function stripShape(b, tear, grow, seed)
+	if b.kind >= 6 then return doodle(b, b.seed) end
 	local e = b.e
 	local function edge(d, k)
 		-- d = distance along the edge in em, big waves and small teeth
@@ -2076,9 +2196,13 @@ function Process(req)
 	local style = (p.style and p.style ~= "") and p.style or "Bold"
 	local tfm = openFont(font, style)
 	if p.text == "" or p.size <= 0 or not tfm then OutImage:Set(req, out) return end
-	p.tfm2 = tfm
-	local f2, s2 = v("AccFont") or "", v("AccStyle") or ""
-	if (f2 ~= "" and f2 ~= font) or (s2 ~= "" and s2 ~= style) then p.tfm2 = openFont(f2 ~= "" and f2 or font, s2 ~= "" and s2 or style) or tfm end
+	-- key words and small words can have a font of their own
+	local function other(id)
+		local f2, s2 = v(id .. "Font") or "", v(id .. "Style") or ""
+		if (f2 ~= "" and f2 ~= font) or (s2 ~= "" and s2 ~= style) then return openFont(f2 ~= "" and f2 or font, s2 ~= "" and s2 or style) or tfm end
+		return tfm
+	end
+	p.tfm2, p.tfm3 = other("Acc"), other("Small")
 
 	local f = frame(tfm, p)
 	local L = f.L
@@ -2223,6 +2347,7 @@ function Process(req)
 		set(k.acc, v("AccR"), v("AccG"), v("AccB"), 1)
 		set(k.up, v("UpR"), v("UpG"), v("UpB"), 1)
 		set(k.down, v("DownR"), v("DownG"), v("DownB"), 1)
+		set(k.small, v("SmallR"), v("SmallG"), v("SmallB"), 1)
 		local da, dl = v("DepthAngle") * pi / 180, v("Depth") * 0.5 * em
 		set(k.depth, cos(da) * dl, sin(da) * dl, dl > 0.5 and clamp(ceil(dl), 2, 40) or 0, 0)
 		set(k.depCol, v("DepR"), v("DepG"), v("DepB"), 1)

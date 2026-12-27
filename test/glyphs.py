@@ -2,7 +2,7 @@
 import os, sys
 from fontTools.ttLib import TTFont, TTCollection
 from fontTools.pens.basePen import BasePen
-FONTS = [('Karantina-Bold.ttf', 'Karantina', 0), ('SuezOne-Regular.ttf', 'Suez One', 0), ('Anton-Regular.ttf', 'Anton', 0),
+FONTS = [('GveretLevin-Regular.ttf', 'Gveret Levin', 0), ('Karantina-Bold.ttf', 'Karantina', 0), ('SuezOne-Regular.ttf', 'Suez One', 0), ('Anton-Regular.ttf', 'Anton', 0),
     ('InterTight.ttf', 'Inter Tight|Medium', 500), ('InterTight.ttf', 'Inter Tight|Bold', 700), ('InterTight.ttf', 'Inter Tight|Black', 900), ('Montserrat.ttf', 'Montserrat|Medium', 500), ('Montserrat.ttf', 'Montserrat|Black', 900),
     ('Playfair-Italic.ttf', 'Playfair Display|Bold Italic', 700), ('FrankRuhl.ttf', 'Frank Ruhl Libre|Bold', 700), ('JetBrainsMono.ttf', 'JetBrains Mono|Bold', 700), ('Rubik.ttf', 'Rubik|Bold', 700), ('Rubik.ttf', 'Rubik|Black', 900)]
 class Flat(BasePen):

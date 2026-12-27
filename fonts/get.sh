@@ -14,4 +14,5 @@ Rubik.ttf rubik/Rubik%5Bwght%5D.ttf
 Heebo.ttf heebo/Heebo%5Bwght%5D.ttf
 Karantina-Bold.ttf karantina/Karantina-Bold.ttf
 SuezOne-Regular.ttf suezone/SuezOne-Regular.ttf
+GveretLevin-Regular.ttf gveretlevin/GveretLevin-Regular.ttf
 L

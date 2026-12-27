@@ -26,9 +26,9 @@ alpha in `ChannelStyle.Color` replaces what is underneath (use `Opacity`), softn
 
 ## The library
 
-`library.py` holds the titles sorted by the kind of video: Captions, Money, Crypto, News, Travel, Film, Clean, Sport.
+`library.py` holds the titles sorted by the kind of video: Captions, Drawn, Money, Crypto, News, Travel, Film, Clean, Sport.
 The poster, paper and original titles are in `presets` in `build.py`.
-In the text, `*word*` is a key word (its own color, font and size) and `~word~` is a small word.
+In the text, `*word*` is a key word (its own color, font and size) and `~word~` is a small word, which can also have its own font and color.
 The gallery window (`gallery/`, made by `gallery.py`) shows the styles moving: Workspace > Scripts > Snap Type Gallery.
 Every new control is off by default, so titles already on a timeline look the same.
 
@@ -37,6 +37,6 @@ Away from the Mac: `export SNAP_TMP=/tmp/snap` and run with `python3` (a separat
 `test/samples.py OUT --frames 10,48` draws stills, without `--frames` it makes the clips. `test/mix.py new` mixes all controls.
 
 The library uses free Google fonts that must be installed on the Mac: Anton, Inter Tight, Montserrat,
-Rubik, Playfair Display, Frank Ruhl Libre, JetBrains Mono, Karantina, Suez One, Heebo. Only Rubik, Frank Ruhl Libre,
-Karantina, Suez One and Heebo have Hebrew letters; the others borrow Hebrew from a system font.
+Rubik, Playfair Display, Frank Ruhl Libre, JetBrains Mono, Karantina, Suez One, Heebo, Gveret Levin. Only Rubik, Frank Ruhl Libre,
+Karantina, Suez One, Heebo and Gveret Levin have Hebrew letters; the others borrow Hebrew from a system font.
 Not yet tried inside Resolve: everything added after the first ten titles.

@@ -10,4 +10,4 @@ for f, ws in VAR.items():
         t = instantiateVariableFont(TTFont(F + f), {'wght': w}, updateFontNames=True)
         n = t['name']; print([n.getDebugName(i) for i in (1, 2, 4, 6, 16, 17)])
         t.save('%s/%s.ttf' % (out, n.getDebugName(6)))
-for f in ('Anton-Regular.ttf', 'Karantina-Bold.ttf', 'SuezOne-Regular.ttf'): shutil.copy(F + f, out)
+for f in ('GveretLevin-Regular.ttf', 'Anton-Regular.ttf', 'Karantina-Bold.ttf', 'SuezOne-Regular.ttf'): shutil.copy(F + f, out)

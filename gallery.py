@@ -11,7 +11,7 @@ ABOUT = {'Snap Type': 'Plain text with every control. Start here to make your ow
     'Snap Type - Hacked': 'Random signs turn into your words.', 'Snap Type - Liquid Gradient': 'Two colors flow through bouncy letters.', 'Snap Type - Big Hit': 'Hits the screen with a zoom.', 'Snap Type - Typewriter': 'Typed letter by letter.',
     'Poster - Block': 'Every line grows to the same width.', 'Poster - Squeeze': 'Letters push each other and trade width.', 'Poster - Running Rows': 'Outlined copies run past behind the word.', 'Poster - Color Bar': 'Slanted words roll up on flat bars.',
     'Paper - Torn Strip': 'Ink on strips of torn paper.', 'Paper - Cutouts': 'One paper scrap per word.', 'Paper - Stamp': 'Slams down and leaves patchy ink.', 'Paper - Misprint': 'Worn print with a second color out of place.', 'Poster on Paper': 'Huge worn letters on one torn sheet.'}
-GROUPS = [('Talking', ['Captions']), ('Money', ['Money', 'Crypto']), ('News', ['News']), ('Paper', ['Paper - ', 'Poster on']), ('Travel and film', ['Travel', 'Film']), ('Clients', ['Clean']), ('Sport and poster', ['Sport', 'Poster - ']), ('Basics', ['Snap Type'])]
+GROUPS = [('Talking', ['Captions']), ('Hand drawn', ['Drawn']), ('Money', ['Money', 'Crypto']), ('News', ['News']), ('Paper', ['Paper - ', 'Poster on']), ('Travel and film', ['Travel', 'Film']), ('Clients', ['Clean']), ('Sport and poster', ['Sport', 'Poster - ']), ('Basics', ['Snap Type'])]
 
 def lua(v): return build.q(v) if isinstance(v, str) else build.num(v)
 def table(d): return '{ ' + ', '.join('%s = %s' % (k, lua(v)) for k, v in d.items()) + ' }'
@@ -24,7 +24,7 @@ def main():
     # what a style sets when it is given to a title that is already there. The words and the place stay.
     keep = build.HIDDEN | {'StyledText', 'WordTimes', 'Center'}
     defaults = {c['id']: c['def'] for c in ctl if c.get('type') == 'Number' and c['id'] not in keep}
-    defaults.update({'Font': 'Helvetica Neue', 'Style': 'Bold', 'AccFont': '', 'AccStyle': ''})
+    defaults.update({'Font': 'Helvetica Neue', 'Style': 'Bold', 'AccFont': '', 'AccStyle': '', 'SmallFont': '', 'SmallStyle': ''})
     shutil.rmtree(OUT, ignore_errors=True); os.makedirs(OUT + '/pictures')
     with open(OUT + '/styles.lua', 'w') as f:
         f.write('return {\nfps = %d, frames = %d,\ndefaults = %s,\nstyles = {\n' % (24 / STEP, LEN // STEP, table(defaults)))

@@ -97,7 +97,7 @@ def title(ctl, values, name):
         if c['type'] == 'Number': inputs.append('%s = Input { Value = %s, },' % (i, num(v)))
         elif c['type'] == 'Point': inputs.append('%s = Input { Value = { 0.5, 0.5 }, },' % i)
     text = {'StyledText': 'Your Text', 'Font': 'Helvetica Neue', 'Style': 'Bold'}
-    text.update({k: values[k] for k in ('StyledText', 'Font', 'Style', 'AccFont', 'AccStyle', 'WordTimes') if k in values})
+    text.update({k: values[k] for k in ('StyledText', 'Font', 'Style', 'AccFont', 'AccStyle', 'SmallFont', 'SmallStyle', 'WordTimes') if k in values})
     inputs = ['%s = Input { Value = %s, },' % (k, q(v)) for k, v in text.items()] + inputs
     op = ''.join(ch for ch in name if ch.isalnum())
     return '''{
