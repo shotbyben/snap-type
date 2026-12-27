@@ -2,3 +2,4 @@ dist/
 fonts/*.ttf
 __pycache__/
 .DS_Store
+fonts/lib/

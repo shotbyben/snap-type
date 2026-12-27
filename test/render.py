@@ -1,6 +1,6 @@
 """Turns the drawing steps from bench.lua into pictures.
 The GPU code inside SnapType.fuse is compiled for the CPU, so it is tested as written."""
-import ctypes, json, os, re, subprocess, sys, hashlib
+import ctypes, json, math, os, re, subprocess, sys, hashlib
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np, skia
 from PIL import Image, ImageDraw
@@ -63,7 +63,14 @@ def tex(a): return Tex(fp(a), a.shape[1], a.shape[0])
 def frame(line):
     global LIB
     LIB = LIB or ctypes.CDLL(os.environ['SNAP_LIB'])
-    d = json.loads(line); w, h = d['w'], d['h']; im = {}
+    d = json.loads(line); all = None
+    for l in d['layers']:
+        if not l['steps']: continue
+        o = layer(dict(l, w=d['w'], h=d['h'], job=d['job'], t=d['t']))
+        all = o if all is None else o + all * (1 - np.clip(o[..., 3:], 0, 1))
+    return d['job'], d['t'], np.zeros((d['h'], d['w'], 4), np.float32) if all is None else all * d['fade']
+def layer(d):
+    w, h = d['w'], d['h']; im = {}
     blank = lambda i: np.zeros((d['dims'][i - 1][1], d['dims'][i - 1][0], 4), np.float32)
     for s in d['steps']:
         dst = s['dst']
@@ -89,18 +96,31 @@ def frame(line):
             LIB.run(['LookKernel', 'SoftKernel', 'MixKernel', 'BackKernel'].index(s['op']), buf, (Tex * len(src))(*[tex(x) for x in src]), ctypes.byref(tex(o))); im[dst] = o
     o = im.get(d['out'], blank(d['out']))[::-1]
     assert np.isfinite(o).all(), (d['job'], d['t'])
-    return d['job'], d['t'], o
-def over(o, bg):
+    return o
+PHOTOS = {}
+def photo(name, w, h, t):
+    """a picture from SNAP_PHOTOS that drifts slowly, like handheld video. name = file[:darker 0..1]"""
+    file, _, dark = name.partition(':')
+    if not os.path.exists(os.path.join(os.environ.get('SNAP_PHOTOS', ''), file + '.jpg')):  # the sample photos are not in the repository
+        return np.broadcast_to(np.linspace((120, 118, 124), (52, 50, 58), h, dtype=np.float32)[:, None], (h, w, 3)) * (1 - float(dark or 0))
+    if file not in PHOTOS: PHOTOS[file] = Image.open(os.path.join(os.environ['SNAP_PHOTOS'], file + '.jpg')).convert('RGB')
+    p = PHOTOS[file]; k = min(p.width / w, p.height / h) / (1.04 + t * .0009)
+    x, y = p.width / 2 + p.width * .008 * math.sin(t * .021), p.height / 2 + p.height * .004 * math.sin(t * .034 + 1)
+    a = np.asarray(p.resize((w, h), Image.BILINEAR, (x - w * k / 2, y - h * k / 2, x + w * k / 2, y + h * k / 2)), np.float32)
+    return a * (1 - float(dark or 0))
+def over(o, bg, t=0):
+    if isinstance(bg, str): bg = photo(bg, o.shape[1], o.shape[0], t)
     bg = np.array(bg, np.float32) / 255
     return Image.fromarray((np.clip(o[..., :3] + bg * (1 - np.clip(o[..., 3:], 0, 1)), 0, 1) * 255 + .5).astype(np.uint8))
 def flat(a):
     # finished 8-bit frame, made inside the worker so long clips do not fill the memory
-    line, bg = a; j, t, o = frame(line); return j, t, over(o, bg).tobytes()
+    line, bg = a; j, t, o = frame(line); return j, t, over(o, bg, t).tobytes()
+def glyphs():
+    out = os.path.join(os.environ['SNAP_TMP'], 'glyphs')
+    if not os.path.exists(out): subprocess.run([sys.executable, HERE + '/glyphs.py', out], check=True)
 def run(jobs, name, bg=None):
     tmp = os.environ['SNAP_TMP']; steps = os.path.join(tmp, name + '.jsonl')
-    g = steps + '.glyphs.lua'
-    if not os.path.exists(os.path.join(tmp, 'glyphs.lua')): subprocess.run([sys.executable, HERE + '/glyphs.py', os.path.join(tmp, 'glyphs.lua')], check=True)
-    subprocess.run(['cp', os.path.join(tmp, 'glyphs.lua'), g], check=True)
+    glyphs()
     r = subprocess.run(LUA + [HERE + '/bench.lua', os.path.dirname(HERE), jobs, steps], capture_output=True, text=True)
     if r.stdout.strip() or r.stderr.strip(): print(r.stdout[-3000:], r.stderr[-3000:])
     os.environ['SNAP_LIB'] = kernels()

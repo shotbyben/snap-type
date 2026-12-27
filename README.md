@@ -1,42 +1,45 @@
 # Snap Type
 
-Animated text for DaVinci Resolve: 42 ways in and 42 ways out that move letters, words, lines or the whole text.
-Edit page: Effects > Titles > Ben Mazur > Snap Type (the main title and nine ready-made looks).
+Designed text animations for DaVinci Resolve: 55 ready titles and one plain title with every control.
+Each title is a small layout of several texts, lines and shapes that move together. English and Hebrew.
 
-- `src/SnapType.fuse` is the whole plugin: controls, animations, layout (Hebrew included) and the GPU looks.
-- `build.py` makes the titles and thumbnails from the controls in the plugin. The looks are the `presets` list.
-- `test/` draws the real plugin code outside Resolve, so a change can be checked in seconds.
+In Resolve: **Workspace > Scripts > Snap Type Gallery** shows every style moving, sorted by the kind of video. Pick one, type the words, add it at the playhead.
+The titles are also on the Edit page under Effects > Titles > Ben Mazur > Snap Type.
+
+In a text, `*word*` is the key word (its own color, font and size) and `~word~` is a small word.
+
+## Install (macOS)
 
 ```
-test/run.sh build.py install    # build and install, then restart Resolve
-test/run.sh test/anims.py       # every animation
-test/run.sh test/looks.py       # stroke, glow, curve, Hebrew, 9:16 ...
+pip install -r requirements.txt
+python3 fonts/get.py            # downloads the free fonts into fonts/lib; install them on the Mac too
+test/run.sh build.py install    # builds everything and copies it into Resolve's user folders
 ```
-Pictures land in `$SNAP_TMP` (default `/tmp/snap-type-test`).
+Restart Resolve afterwards: it only reads plugins and titles when it starts. Titles already on a timeline keep their settings.
 
-A new title or plugin shows up only after Resolve restarts. Changed plugin code is read again for every
-clip Resolve opens, so reopening the project is enough. Titles already on a timeline keep their settings.
+## How it is made
 
-`test/live.fuse` is a development loader: it runs `src/SnapType.fuse` from disk on every frame and writes
-errors to a log, because plugin errors are not visible from scripts. Fill in SRC and LOG, install it as
-SnapType.fuse, and run `build.py install` afterwards to put the real plugin back.
+- `src/SnapType.fuse` is the plugin: controls, animations, layout and the GPU looks.
+- `styles/` holds the designs, one file per family. A style is a list of layers from back to front.
+- `build.py` turns the styles into Resolve titles. The controls are read from the plugin, so a new control needs no second list.
+- `gallery.py` makes the pictures and previews for the gallery window in `gallery/`.
+- `test/` draws the real plugin code outside Resolve, so a design can be seen in seconds:
 
-Learned in Resolve 21.2: `Image:Blur` sees an empty picture after a GPU step (so the blur is a GPU kernel),
-alpha in `ChannelStyle.Color` replaces what is underneath (use `Opacity`), softness 10 = sigma 6 px.
+```
+export SNAP_TMP=/tmp/snap && mkdir -p $SNAP_TMP
+python3 test/look.py OUT --only "Half Sun" --shape both           # a sheet of stills
+python3 test/look.py OUT --family travel --video                  # a clip of every style in a family
+python3 test/mix.py new                                           # all controls mixed, to catch errors
+luajit test/gallery.lua "$PWD"                                    # the gallery window against a pretend Resolve
+```
+It needs luajit and clang. Use a separate `SNAP_TMP` for every run in parallel. The sample photos are not in this repository: put your own
+in a folder, point `SNAP_PHOTOS` to it, and a style's `photo:NAME` background uses `NAME.jpg`. Without them a plain gradient is drawn.
 
-## The library
+## Good to know
 
-`library.py` holds the titles sorted by the kind of video: Captions, Drawn, Money, Crypto, News, Travel, Film, Clean, Sport.
-The poster, paper and original titles are in `presets` in `build.py`.
-In the text, `*word*` is a key word (its own color, font and size) and `~word~` is a small word, which can also have its own font and color.
-The gallery window (`gallery/`, made by `gallery.py`) shows the styles moving: Workspace > Scripts > Snap Type Gallery.
-Every new control is off by default, so titles already on a timeline look the same.
+- New controls are off by default and new animations go at the end of the list, so old titles never change.
+- `test/live.fuse` runs the plugin from disk on every frame while you work on it. Fill in SRC and LOG.
+- Learned in Resolve 21.2: `Image:Blur` sees an empty picture after a GPU step (so the blur is a GPU kernel), alpha in `ChannelStyle.Color`
+  replaces what is underneath (use `Opacity`), softness 10 = sigma 6 px.
 
-Fonts are not in this repository: `bash fonts/get.sh` downloads them.
-Away from the Mac: `export SNAP_TMP=/tmp/snap` and run with `python3` (a separate SNAP_TMP for each run in parallel).
-`test/samples.py OUT --frames 10,48` draws stills, without `--frames` it makes the clips. `test/mix.py new` mixes all controls.
-
-The library uses free Google fonts that must be installed on the Mac: Anton, Inter Tight, Montserrat,
-Rubik, Playfair Display, Frank Ruhl Libre, JetBrains Mono, Karantina, Suez One, Heebo, Gveret Levin. Only Rubik, Frank Ruhl Libre,
-Karantina, Suez One, Heebo and Gveret Levin have Hebrew letters; the others borrow Hebrew from a system font.
-Tried in Resolve 21.2.1: all titles except the pen drawings, Three Voices, Fade Behind, Badge and Three Steps.
+MIT license. The fonts are not part of this repository; they come from Google Fonts under their own free licenses.

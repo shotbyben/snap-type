@@ -1,37 +1,18 @@
-"""Makes the files the gallery window reads: the list of styles, a picture of each and its moving preview.
+"""Makes the files the gallery window reads: the list of styles, a picture of each and its moving preview,
+and the small icons Resolve shows next to the titles.
   test/run.sh gallery.py          needs `build.py` to have run first"""
 import os, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, HERE + '/test']
-import build, library, render, samples
-from PIL import ImageChops
+import build, look, render, styles
 OUT = HERE + '/dist/Snap Type'
 W, H, STEP, LEN = 384, 216, 2, 84
-ABOUT = {'Snap Type': 'Plain text with every control. Start here to make your own.', 'Snap Type - Torn Paper': 'Letters with torn paper edges.', 'Snap Type - Caption Pop': 'Bold yellow words that pop in.',
-    'Snap Type - Neon': 'A neon tube that flickers on.', 'Snap Type - Light Sweep': 'A strip of light passes over the letters.', 'Snap Type - Soft Words': 'Soft words come into focus one by one.',
-    'Snap Type - Hacked': 'Random signs turn into your words.', 'Snap Type - Liquid Gradient': 'Two colors flow through bouncy letters.', 'Snap Type - Big Hit': 'Hits the screen with a zoom.', 'Snap Type - Typewriter': 'Typed letter by letter.',
-    'Poster - Block': 'Every line grows to the same width.', 'Poster - Squeeze': 'Letters push each other and trade width.', 'Poster - Running Rows': 'Outlined copies run past behind the word.', 'Poster - Color Bar': 'Slanted words roll up on flat bars.',
-    'Paper - Torn Strip': 'Ink on strips of torn paper.', 'Paper - Cutouts': 'One paper scrap per word.', 'Paper - Stamp': 'Slams down and leaves patchy ink.', 'Paper - Misprint': 'Worn print with a second color out of place.', 'Poster on Paper': 'Huge worn letters on one torn sheet.'}
-GROUPS = [('Talking', ['Captions']), ('Hand drawn', ['Drawn']), ('Money', ['Money', 'Crypto']), ('News', ['News']), ('Paper', ['Paper - ', 'Poster on']), ('Travel and film', ['Travel', 'Film']), ('Clients', ['Clean']), ('Sport and poster', ['Sport', 'Poster - ']), ('Basics', ['Snap Type'])]
+PLAIN = styles.S('Plain text with every control. Start here to make your own.', [styles.layer('Your words', **{'text': build.PLAIN_VALUES['StyledText'], 'font': build.PLAIN_VALUES['Font'], 'style': build.PLAIN_VALUES['Style']}, size=.16, LetterSpace=-.03)], '26262b', 48)
 
-def lua(v): return build.q(v) if isinstance(v, str) else build.num(v)
-def table(d): return '{ ' + ', '.join('%s = %s' % (k, lua(v)) for k, v in d.items()) + ' }'
-
-def closer(im):
-    """small text is shown from nearby, so it can be read on the buttons"""
-    box = ImageChops.difference(im, render.Image.new('RGB', im.size, im.getpixel((2, 2)))).convert('L').point(lambda v: 255 * (v > 24)).getbbox()
-    if not box: return im
-    w = min(W, max((box[2] - box[0]) * 1.2, (box[3] - box[1]) * 1.35 * W / H, W * 0.42))
-    if box[2] - box[0] > 0.98 * W and box[3] - box[1] < 0.2 * H: w = W * 0.4  # a tape that runs across the picture
-    h, cx, cy = w * H / W, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-    x, y = min(max(cx - w / 2, 0), W - w), min(max(cy - h / 2, 0), H - h)
-    return im.resize((W, H), render.Image.LANCZOS, (x, y, x + w, y + h))
-
+def table(d): return '{ ' + ', '.join('%s = %s' % (k, build.lua(v)) for k, v in d.items()) + ' }'
 def main():
     ctl = build.controls(); anim = {n: i for i, n in enumerate(next(c for c in ctl if c.get('id') == 'InAnim')['items'])}
-    P, L = build.presets(anim), library.library(anim)
-    names = [n for _, keys in GROUPS for n in P if any(n.startswith(k) for k in keys)]
-    assert sorted(names) == sorted(P), set(P) ^ set(names)
+    L = build.names(styles.every(anim)); L[build.PLAIN] = PLAIN; names = list(L); q = build.q
     # what a style sets when it is given to a title that is already there. The words and the place stay.
     keep = build.HIDDEN | {'StyledText', 'WordTimes', 'Center'}
     defaults = {c['id']: c['def'] for c in ctl if c.get('type') == 'Number' and c['id'] not in keep}
@@ -40,17 +21,21 @@ def main():
     with open(OUT + '/styles.lua', 'w') as f:
         f.write('return {\nfps = %d, frames = %d,\ndefaults = %s,\nstyles = {\n' % (24 / STEP, LEN // STEP, table(defaults)))
         for n in names:
-            f.write('{ name = %s, title = %s, file = %s, about = %s, values = %s },\n' % (build.q(n), build.q(n.split(' - ')[-1]), build.q(samples.slug(n)), build.q(L[n][0] if n in L else ABOUT[n]), table({k: v for k, v in P[n][0].items() if k not in keep})))
+            layers = L[n]['layers']
+            texts = ['{ n = %d, label = %s, example = %s }' % (i, q(l['label']), q(l['StyledText'])) for i, l in enumerate(layers, 1) if l['StyledText']]
+            # only a style made of one text can be given to a title that is already there
+            values = ', values = ' + table({k: v for k, v in build.bare(layers[0], 0).items() if k not in keep}) if len(layers) == 1 else ''
+            f.write('{ name = %s, title = %s, file = %s, about = %s, texts = { %s }%s },\n' % (q(n), q(n.split(' - ')[-1]), q(look.slug(n)), q(L[n]['about']), ', '.join(texts), values))
         f.write('},\ngroups = {\n')
-        for g, keys in GROUPS: f.write('{ name = %s, %s },\n' % (build.q(g), ', '.join(str(names.index(n) + 1) for n in names if any(n.startswith(k) for k in keys))))
+        for g, short in build.SHORT.items(): f.write('{ name = %s, %s },\n' % (q(g), ', '.join(str(i) for i, n in enumerate(names, 1) if n.startswith(short + ' - ') or (short == 'Talking' and n == build.PLAIN))))
         f.write('},\n}\n')
-    bg = dict(samples.BG); bg.update({n: x[3] for n, x in L.items()})
     jobs = os.path.join(os.environ['SNAP_TMP'], 'gallery.lua')
-    with open(jobs, 'w') as f:
-        f.write('return {\n' + ''.join('{ id = %s, len = %d, w = %d, h = %d, frames = { %s }, v = %s },\n' % (build.q(n), LEN, W, H, ','.join(map(str, range(0, LEN, STEP))), table(P[n][0])) for n in names) + '}\n')
-    color = lambda n: tuple(int(bg.get(n, '26262b')[i:i + 2], 16) for i in (0, 2, 4))
-    for n, t, raw in render.run(jobs, 'gallery', bg=color)[1]:
-        d = f'{OUT}/previews/{samples.slug(n)}'; os.makedirs(d, exist_ok=True)
+    look.jobs(L, range(0, LEN, STEP), ['wide'], jobs, {'wide': (W, H)})
+    for j, t, raw in render.run(jobs, 'gallery', bg=lambda j: look.back(L[j.split('|')[0]]['bg']))[1]:
+        n = j.split('|')[0]; d = f'{OUT}/previews/{look.slug(n)}'; os.makedirs(d, exist_ok=True)
         im = render.Image.frombytes('RGB', (W, H), raw); im.save('%s/%02d.jpg' % (d, t // STEP), quality=82)
-        if t == 48: closer(im).save(f'{OUT}/pictures/{samples.slug(n)}.jpg', quality=88)
+        if t == L[n]['frame'] // STEP * STEP:
+            im.save(f'{OUT}/pictures/{look.slug(n)}.jpg', quality=88)
+            im.resize((104, 58), render.Image.LANCZOS).save(f'{HERE}/dist/Titles/{n}.png')
+    print(len(names), 'styles in the gallery')
 if __name__ == '__main__': main()

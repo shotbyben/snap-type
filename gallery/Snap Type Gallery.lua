@@ -51,13 +51,19 @@ local function timeline()
 	return project and project:GetCurrentTimeline()
 end
 
--- the letters inside a Snap Type title, or nil when the clip is something else
+-- the texts inside a Snap Type title by their number, how many there are, and the composition they live in
 local function letters(item)
 	local ok, comp = pcall(function() return item:GetFusionCompCount() > 0 and item:GetFusionCompByIndex(1) end)
-	if not ok or not comp then return nil end
+	if not ok or not comp then return {}, 0 end
+	local found, n = {}, 0
 	for _, tool in pairs(comp:GetToolList(false)) do
-		if (tool:GetAttrs().TOOLS_RegID or ""):find("SnapType", 1, true) then return tool, comp end
+		local a = tool:GetAttrs()
+		if (a.TOOLS_RegID or ""):find("SnapType", 1, true) then
+			found[tonumber((a.TOOLS_Name or ""):match("^Text(%d+)")) or 1] = tool
+			n = n + 1
+		end
 	end
+	return found, n, comp
 end
 
 local function count(tl)
@@ -105,9 +111,9 @@ local function addTitle(style, words)
 	end
 	local item = tl:InsertFusionTitleIntoTimeline(style.name)
 	if not item then tl:SetCurrentTimecode(now) return "“" .. style.name .. "” is not installed. Restart Resolve after installing." end
-	if words ~= "" then
-		local tool = letters(item)
-		if tool then tool:SetInput("StyledText", words) end
+	local tools = letters(item)
+	for n, w in pairs(words) do
+		if w ~= "" and tools[n] then tools[n]:SetInput("StyledText", w) end
 	end
 	local length = item:GetEnd() - item:GetStart()
 	local msg = "Added " .. style.title .. "."
@@ -125,24 +131,28 @@ end
 local function restyle(style, words)
 	local tl = timeline()
 	if not tl then return "Open a timeline first." end
+	if not style.values then return "“" .. style.title .. "” is built from several texts, so it can't replace another title. Use Add instead." end
 	local items = tl:GetSelectedClips() or {}
 	if #items == 0 then items = { tl:GetCurrentVideoItem() } end
-	local done = 0
+	local done, built = 0, false
 	for _, item in ipairs(items) do
-		local tool, comp = letters(item)
-		if tool then
+		local tools, n, comp = letters(item)
+		local tool = tools[1]
+		if n > 1 then built = true
+		elseif tool then
 			comp:Lock()
 			comp:StartUndo("Snap Type style")
 			for id, v in pairs(DATA.defaults) do
 				if style.values[id] ~= nil then v = style.values[id] end
 				tool:SetInput(id, v)
 			end
-			if words ~= "" then tool:SetInput("StyledText", words) end
+			if (words[1] or "") ~= "" then tool:SetInput("StyledText", words[1]) end
 			comp:EndUndo(true)
 			comp:Unlock()
 			done = done + 1
 		end
 	end
+	if done == 0 and built then return "That title is built from several texts, so its style can't be changed. Use Add instead." end
 	if done == 0 then return "Select a Snap Type title on the timeline first." end
 	return done == 1 and "Changed the title to " .. style.title .. "." or "Changed " .. done .. " titles to " .. style.title .. "."
 end
@@ -156,11 +166,13 @@ local old = ui:FindWindow("SnapTypeGallery")
 if old then old:Show() old:Raise() return end
 
 local COLS, TW, TH = 4, 176, 99
+local MOST = 1 -- the most texts in one style
+for _, s in ipairs(DATA.styles) do MOST = math.max(MOST, #s.texts) end
 local CSS = [[QWidget { background: #1c1c1f; color: #eee; font-size: 13px; }
 QPushButton { background: #2c2c31; border: 1px solid #3a3a40; border-radius: 5px; padding: 6px 12px; }
 QPushButton:hover { border-color: #8a8a92; }
 QPushButton:checked { background: #eee; color: #111; }
-QTextEdit { background: #111113; border: 1px solid #3a3a40; border-radius: 5px; font-size: 15px; }]]
+QTextEdit { background: #111113; border: 1px solid #3a3a40; border-radius: 5px; font-size: 14px; }]]
 local CARD = "QPushButton { background: #111113; border: 2px solid transparent; padding: 0px; border-radius: 6px; } QPushButton:hover { border-color: #77777f; } QPushButton:checked { border-color: #ffd21a; }"
 
 local tabs, pages = {}, {}
@@ -188,7 +200,15 @@ tabs[#tabs + 1] = ui:HGap(0, 1)
 tabs.Weight, tabs.Spacing = 0, 6
 pages.ID, pages.Weight = "Pages", 1
 
-local win = disp:AddWindow({ ID = "SnapTypeGallery", WindowTitle = "Snap Type", Geometry = { 200, 120, 1230, 660 }, StyleSheet = CSS }, ui:VGroup { Spacing = 12,
+-- one box for every text of the style; the ones a style does not need are hidden
+local words = { Weight = 1, Spacing = 3 }
+for n = 1, MOST do
+	words[#words + 1] = ui:Label { ID = "Label" .. n, Weight = 0 }
+	words[#words + 1] = ui:TextEdit { ID = "Words" .. n, Weight = 1, AcceptRichText = false, MinimumSize = { 10, 34 }, MaximumSize = { 4000, 110 } }
+end
+words[#words + 1] = ui:VGap(0, 0.01)
+
+local win = disp:AddWindow({ ID = "SnapTypeGallery", WindowTitle = "Snap Type", Geometry = { 200, 120, 1230, 760 }, StyleSheet = CSS }, ui:VGroup { Spacing = 12,
 	ui:HGroup(tabs),
 	ui:HGroup { Weight = 1, Spacing = 18,
 		ui:Stack(pages),
@@ -196,9 +216,8 @@ local win = disp:AddWindow({ ID = "SnapTypeGallery", WindowTitle = "Snap Type", 
 			ui:Button { ID = "Preview", Weight = 0, Flat = true, StyleSheet = "border: none; background: #111113; padding: 0px;", IconSize = { 384, 216 }, MinimumSize = { 384, 216 }, MaximumSize = { 384, 216 } },
 			ui:Label { ID = "Name", Weight = 0, StyleSheet = "font-size: 20px;" },
 			ui:Label { ID = "About", Weight = 0, WordWrap = true },
-			ui:Label { Text = "Your words (leave empty to keep the example)", Weight = 0 },
-			ui:TextEdit { ID = "Words", Weight = 1, AcceptRichText = false, PlaceholderText = "Type here" },
-			ui:Label { Text = "Put *stars* around the key word to color it.", Weight = 0, StyleSheet = "color: #a5a5ad;" },
+			ui:VGroup(words),
+			ui:Label { Text = "Leave a box empty to keep its example. Stars mark the *key word*.", Weight = 0, StyleSheet = "color: #a5a5ad;" },
 			ui:Button { ID = "Add", Text = "Add at the playhead", Weight = 0, StyleSheet = "QPushButton { background: #ffd21a; color: #111; font-weight: bold; padding: 10px; border: none; border-radius: 5px; } QPushButton:hover { background: #ffe064; }" },
 			ui:Button { ID = "Restyle", Text = "Change the selected title to this style", Weight = 0 },
 			ui:Label { ID = "Message", Weight = 0, WordWrap = true, StyleSheet = "color: #ffd21a;", MinimumSize = { 10, 36 } } } } })
@@ -213,6 +232,14 @@ local function choose(n)
 	for i in ipairs(DATA.styles) do it["Style" .. i].Checked = i == n end
 	current, frame = DATA.styles[n], 0
 	it.Name.Text, it.About.Text, it.Message.Text = "<b>" .. current.title .. "</b>", current.about, ""
+	for i = 1, MOST do
+		local t = current.texts[i]
+		it["Label" .. i].Hidden, it["Words" .. i].Hidden = t == nil, t == nil
+		it["Words" .. i].PlainText = ""
+		if t then it["Label" .. i].Text, it["Words" .. i].PlaceholderText = t.label, t.example end
+	end
+	it.Restyle.Enabled = current.values ~= nil
+	win:RecalcLayout()
 	picture()
 end
 local function open(g)
@@ -221,7 +248,9 @@ local function open(g)
 	choose(DATA.groups[g][1])
 end
 local function run(what)
-	local ok, msg = pcall(what, current, it.Words.PlainText or "")
+	local typed = {}
+	for i, t in ipairs(current.texts) do typed[t.n] = it["Words" .. i].PlainText or "" end
+	local ok, msg = pcall(what, current, typed)
 	it.Message.Text = ok and msg or "Something went wrong: " .. tostring(msg)
 end
 

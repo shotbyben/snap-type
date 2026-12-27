@@ -84,7 +84,7 @@ local ANIMS = {
 	"Twist Up", "Pull Together", "Lean In", "Drop and Bounce", "Sea Wave", "Rubber Band", "Hanging Sign", "Paper Flap", "Full Turn", "Thin to Wide",
 	"Nervous", "From Both Sides", "Speed Streak", "Pop", "Behind a Line", "Outline First", "Curtain", "Echo Trail", "Tumble", "Past the Camera",
 	"Circle In", "Scattered", "Crumble", "From the Middle", "Broken Signal", "Zoom Punch", "Stand Up", "Up and Down", "Jelly", "Window Slats",
-	"Unpile", "Push", "Stamp",
+	"Unpile", "Push", "Stamp", "Written",
 }
 
 local A = {}
@@ -96,6 +96,14 @@ A["Glide"] = function(s, v, u)
 	s.dx = s.dx + u.dx * u.dist * 1.1 * q
 	s.dy = s.dy + u.dy * u.dist * 1.1 * q
 	s.a = s.a * clamp(v * 3, 0, 1)
+end
+
+-- a pen writes the word: each letter opens from its start to its end
+A["Written"] = function(s, v, u)
+	local w = u.x1 - u.x0
+	local q = -0.35 * u.em + (w + 0.8 * u.em) * v
+	if u.rtl then s.clip = { u.x1 - q, u.y0 - 2 * u.em, u.x1 + 2 * u.em, u.y1 + 2 * u.em }
+	else s.clip = { u.x0 - 2 * u.em, u.y0 - 2 * u.em, u.x0 + q, u.y1 + 2 * u.em } end
 end
 
 A["Typed Out"] = function(s, v) if v <= 0 then s.a = 0 end end
@@ -414,7 +422,7 @@ A["Stamp"] = function(s, v, u)
 end
 
 -- how far units overlap in time. Typewriter and friends need clean steps.
-local STAGGER = { ["Typed Out"] = 0.999, ["Code Breaker"] = 0.65, ["Unpile"] = 0.25, ["Push"] = 0.7 }
+local STAGGER = { ["Typed Out"] = 0.999, ["Code Breaker"] = 0.65, ["Unpile"] = 0.25, ["Push"] = 0.7, ["Written"] = 0.86 }
 
 ------------------------------------------------------------------------------
 -- text layout
@@ -514,7 +522,19 @@ local function isMark(cp) return (cp >= 0x0591 and cp <= 0x05C7 and cp ~= 0x05BE
 -- A font that borrows the letters it lacks. Most Latin fonts have no Hebrew and draw an
 -- empty box instead, so those letters come from a system font that has them.
 local BORROW = { "Arial Hebrew", "Arial", "Arial Unicode MS", "Helvetica Neue" }
+-- a borrowed font that suits the character of each library font
+local SUITS = {
+	{ "Solitreo", "Regular", "Monsieur La Doulaise|Luxurious Script|Imperial Script|Birthstone|Mrs Saint Delafield|Reenie Beanie|Over the Rainbow|Nanum Pen|Covered By Your Grace|Rock Salt|Knewave" },
+	{ "Frank Ruhl Libre", "Bold", "Abril Fatface|Bodoni Moda|Gloock|Instrument Serif|Playfair Display SC Black|Elsie Swash Caps Black" },
+	{ "Bellefair", "Regular", "Marcellus|Cinzel|Viaoda Libre|Federo" },
+	{ "Suez One", "Regular", "Shrikhand|Caprasimo|Chango|Chicle|Spicy Rice|Gasoek One" },
+	{ "Karantina", "Bold", "Six Caps|League Gothic|Sofia Sans Extra Condensed|Antonio" },
+	{ "Rubik", "Black", "Archivo Expanded|Archivo Black|Syne|Dela Gothic One|Climate Crisis" },
+	{ "Rubik", "Bold", "Hanken Grotesk|Instrument Sans|Rajdhani|Chakra Petch SemiBold|Geist Mono" },
+}
 local function openFont(font, style)
+	local suit
+	for _, s in ipairs(SUITS) do if ("|" .. s[3] .. "|"):find("|" .. font .. "|", 1, true) then suit = s end end
 	local function load(f, st)
 		local t = TextStyleFontMetrics(TextStyleFont(f, st))
 		-- a font that is not installed comes back with no widths at all
@@ -541,6 +561,10 @@ local function openFont(font, style)
 		if from[cp] then return from[cp] end
 		local t = main
 		if not has(main, cp) then
+			if suit then
+				if extra[suit] == nil then extra[suit] = load(suit[1], suit[2]) or false end
+				if extra[suit] and has(extra[suit], cp) then from[cp] = extra[suit] return extra[suit] end
+			end
 			for _, name in ipairs(BORROW) do
 				if extra[name] == nil then extra[name] = load(name, bold and "Bold" or "Regular") or false end
 				if extra[name] and has(extra[name], cp) then t = extra[name] break end
@@ -741,6 +765,14 @@ local function arrange(tfm, p)
 	return L
 end
 
+-- where a text can be pinned to the edge of the picture
+local PINS = { { -1, 1 }, { 0, 1 }, { 1, 1 }, { -1, 0 }, { 1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } }
+-- vertical video keeps more room above and below, where the apps put their buttons
+local function margins(p)
+	local m = p.margin * min(p.W, p.H) / p.W
+	return m, m * (p.H > p.W and 1.7 or 1)
+end
+
 -- text that is too wide for the picture gets smaller. The size comes from the finished text,
 -- so it stays the same while numbers run up and words change.
 local function layout(tfm, p)
@@ -750,10 +782,32 @@ local function layout(tfm, p)
 		local w = arrange(tfm, p).widest
 		p.text, p.slowSpread = text, spread
 		-- drawings around the words need room too
-		local room = p.strip > 0 and (p.stripShape == 6 or p.stripShape >= 9) and 0.74 or 0.88
+		local room = p.strip > 0 and (p.stripShape == 6 or p.stripShape >= 9 and p.stripShape ~= 11) and 0.74 or 0.88
 		if w > room then p.size = p.size * room / w end
 	end
-	return arrange(tfm, p)
+	-- the text grows or shrinks until it fills this much of the picture
+	local side = abs(sin(p.angle * pi / 180)) > 0.7
+	if p.fillW > 0 and p.ticker == 0 then
+		local text, spread = p.text, p.slowSpread
+		p.text, p.slowSpread = p.fullText, 0
+		local L = arrange(tfm, p)
+		p.text, p.slowSpread = text, spread
+		local along, across = 1, p.H / p.W
+		if side then along, across = across, along end
+		if L.widest > 0 then p.size = p.size * min(p.fillW * along / L.widest, (p.W > p.H and min(p.fillW * 1.02, p.fillH) or p.fillW * 1.02) * across / max((L.y1 - L.y0) / (p.pageWords > 0 and L.lines or 1), 1e-6)) end
+	end
+	local L = arrange(tfm, p)
+	if p.pin > 0 and #L.letters > 0 then
+		local w, h = (L.x1 - L.x0) / 2, (L.y1 - L.y0) / 2
+		if side then w, h = h, w end
+		local px, py = PINS[p.pin][1], PINS[p.pin][2]
+		local mx, my = margins(p)
+		local x = 0.5 + px * (0.5 - mx - w) + p.offX
+		local y = p.H / p.W * 0.5 + py * (p.H / p.W * 0.5 - my - h) + p.offY
+		p.cx, p.cy = p.cx + x - L.mx, p.cy + y - L.my
+		L = arrange(tfm, p)
+	end
+	return L
 end
 
 -- letters of a line trade width with each other, the line keeps its length
@@ -927,7 +981,10 @@ local function frame(tfm, p)
 		local s = STAGGER[anim] or (p.stagger * 0.92)
 		if n == 1 then s = 0 end
 		local d = T * (1 - s)
-		return clamp((time - r * (T - d)) / max(d, 1e-5), 0, 1)
+		local v = clamp((time - r * (T - d)) / max(d, 1e-5), 0, 1)
+		-- soft start: leaves slowly, then lands as the animation says
+		if p.ease > 0 then v = v + ((v < 0.5 and 4 * v * v * v or 1 - (2 - 2 * v) ^ 3 / 2) - v) * p.ease end
+		return v
 	end
 
 	-- wide and narrow letters
@@ -978,7 +1035,7 @@ local function frame(tfm, p)
 			em = L.em, amount = p.distance, dist = p.distance * L.em, i = i, n = n, t = t,
 			x0 = g.x0, x1 = g.x1, y0 = g.y0 - 0.26 * L.em, y1 = g.y1 + 0.16 * L.em,
 			rx = g.cx - L.mx, ry = g.cy - L.my,
-			rnd = function(k) return hash(i, k, p.seed) end,
+			rtl = direction(g.letters[1].cp) == "R", rnd = function(k) return hash(i, k, p.seed) end,
 			step = function(k) return hash(i + step * 0.37, k, p.seed) end,
 		}
 		local live = true
@@ -1025,7 +1082,7 @@ local function frame(tfm, p)
 				if z ~= 1 then m = mul(mul(mul(m, mMove(-L.mx, -L.my)), mScale(z, z)), mMove(L.mx, L.my)) end
 				return m
 			end
-			if n == 1 then out.frameMove, out.frameA = unitMatrix(nil), s.a end
+			if n == 1 then out.frameMove, out.frameA = unitMatrix(nil), s.a * p.leave end
 			if tick then
 				s.dx, s.echo = s.dx + tick.run, {}
 				for q = -tick.n, tick.n do if q ~= 0 then s.echo[#s.echo + 1] = { dx = q * tick.wid, dy = 0, a = 1 } end end
@@ -1038,6 +1095,8 @@ local function frame(tfm, p)
 				for _, c in ipairs(g.letters) do
 					local cp = c.cp
 					local dim, pop = 1, 0
+					-- words under a black bar are gone for good, so no fade can show them
+					if p.stripShape == 5 and (p.strip == 4 and c.mark == 1 or p.strip == 5 and c.mark == 2) and t > p.stripDelay + Tin + p.stripTime + 0.2 then dim = 0 end
 					if p.cap == 3 and c.word > now then dim = 0.28 end
 					if p.cap == 5 and wordBox[now] and c.line < wordBox[now].line then dim = 1 - 0.6 * smooth(since0(wordBox[now]) / 0.25) end
 					if p.cap > 0 and c.word == now then pop = p.capPop * outBack(clamp(since / 0.18, 0, 1), 2) end
@@ -1079,8 +1138,8 @@ local function frame(tfm, p)
 					end
 					if textMove then post = post and mul(post, textMove) or textMove end
 					local item = {
-						cp = cp, f = c.f, code = code, m = m, post = post, clips = clips,
-						a = s.a * dim * (e and e.a or 1), fill = s.fill, line = s.line,
+						cutY = c.y + c.cap * p.splitAt, cp = cp, f = c.f, code = code, m = m, post = post, clips = clips,
+						a = s.a * dim * p.leave * (e and e.a or 1), fill = s.fill, line = s.line,
 						bx = s.blur + s.bx, by = s.blur + s.by, ink = s.ink, dis = s.dis,
 					}
 					if s.line > 0 then out.line = true end
@@ -1108,7 +1167,7 @@ local function frame(tfm, p)
 
 	local gone = Tout > 0 and clamp((t - (D - Tout)) / Tout, 0, 1) or 0
 	local come = Tin > 0 and clamp(t / Tin, 0, 1) or 1
-	if n > 1 then out.frameA = smooth(come * 1.5) * (1 - smooth(gone)) end
+	if n > 1 then out.frameA = smooth(come * 1.5) * (1 - smooth(gone)) * p.leave end
 	out.move = textMove
 
 	-- rows of the same text running behind it
@@ -1117,16 +1176,18 @@ local function frame(tfm, p)
 		local hgt = L.y1 - L.y0 + p.rowGap * L.em
 		local wid = L.x1 - L.x0 + 0.45 * L.em
 		local far = ceil(0.9 / wid)
-		local a = smooth(come * 1.3) * (1 - smooth(gone * 1.2))
+		local a = smooth(come * 1.3) * (1 - smooth(gone * 1.2)) * p.leave
 		for q = 1, p.rows do
 			for _, side in ipairs({ 1, -1 }) do
 				local run = t * p.rowSpeed * 0.8 * L.em * (q % 2 == 0 and 1 or -1) * side + q * 0.31 * wid
 				run = run - floor(run / wid) * wid
 				-- the rows slide apart as they arrive
 				local open = outExpo(clamp(come * 1.2, 0, 1))
-				for c = -far - 1, far do
-					out.rows[#out.rows + 1] = { x = c * wid + run, y = side * q * hgt * (0.55 + 0.45 * open), a = a, move = still }
-				end
+				local ra = a * max(0, 1 - p.rowFade * q / (p.rows + 1) * 1.15)
+				if p.rowStay then out.rows[#out.rows + 1] = { x = 0, y = side * q * hgt * open, a = ra, move = still }
+				else for c = -far - 1, far do
+					out.rows[#out.rows + 1] = { x = c * wid + run, y = side * q * hgt * (0.55 + 0.45 * open), a = ra, move = still }
+				end end
 			end
 		end
 	end
@@ -1168,7 +1229,12 @@ local function frame(tfm, p)
 				local e = L.em * (0.5 + 0.5 * b.big)
 				local px, py = p.stripPad * e, p.stripPad * e * 0.55
 				local x0, x1, y0, y1 = b.x0 - px, b.x1 + px, b.y0 - py, b.y1 + py
-				if p.stripShape >= 6 then -- pen drawings open along their own line
+				local kind = p.stripShape
+				if kind == 11 then
+					-- a sheet over the whole picture, with the text printed on it or cut out of it
+					kind, x0, x1, y0, y1 = 0, -0.03, 1.03, -0.03, p.H / p.W + 0.03
+				end
+				if kind >= 6 then -- pen drawings open along their own line
 				elseif b.rtl then x0 = x1 - (x1 - x0) * open else x1 = x0 + (x1 - x0) * open end
 				local mx, my = (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2
 				if p.stripShape == 1 then y1 = b.y0 - 0.1 * e y0 = y1 - 0.13 * e
@@ -1176,7 +1242,7 @@ local function frame(tfm, p)
 				local tilt = (hash(i, 5.3, p.seed) - 0.5) * 2 * p.stripTilt * 7
 				local m = mul(mul(mMove(-mx, -my), mRotZ(tilt)), mMove(mx, my))
 				if textMove then m = mul(m, textMove) end
-				out.strips[#out.strips + 1] = { x0 = x0, y0 = y0, x1 = x1, y1 = y1, e = e, m = m, rtl = b.rtl, open = open, bx0 = b.x0 - px, bx1 = b.x1 + px, t = t, kind = p.stripShape, seed = p.seed * 7 + i * 13 + boil * 3.1, alt = (i - 1) % 2 }
+				out.strips[#out.strips + 1] = { x0 = x0, y0 = y0, x1 = x1, y1 = y1, e = e, m = m, rtl = b.rtl, open = open, bx0 = b.x0 - px, bx1 = b.x1 + px, t = t, kind = kind, seed = p.seed * 7 + i * 13 + boil * 3.1, alt = (i - 1) % 2 }
 			end
 		end
 	end
@@ -1648,6 +1714,9 @@ local function color(self, id, name, grp, r, g, b)
 	end
 end
 
+local MARKS = { "Nothing", "Corner Ticks", "Corner Crosses", "Thin Frame", "Lines Above and Below", "Grid", "Line", "Upright Line", "Disc", "Ring", "Oval Around Text", "Box Around Text",
+	"Selection Around Text", "Slashes", "Dots", "Route", "Viewfinder", "Contour Lines", "Checkers", "Half Disc", "Sun Rays" }
+
 function Create()
 	add(self, "StyledText", "Text", { LINKID_DataType = "Text", INPID_InputControl = "TextEditControl", TEC_Lines = 3, INPS_DefaultText = "Your Text" })
 	add(self, "Font", "Font", { LINKID_DataType = "Text", INPID_InputControl = "FontFileControl", IC_ControlGroup = 2, IC_ControlID = 0, INP_Level = 1, INP_DoNotifyChanged = true })
@@ -1727,7 +1796,7 @@ function Create()
 
 	self:BeginControlNest("Paper Strips", "NestStrip", false, {})
 	combo(self, "Strip", "Strips", 0, { "Off", "Behind Lines", "Behind Words", "Behind Everything", "Key Words", "Small Words" })
-	combo(self, "StripShape", "Strip Shape", 0, { "Block", "Underline", "Pill", "Hand Circle", "Cross Out", "Black Out", "Pen Loop", "Wavy Line", "Arrow", "Sparkles", "Burst Lines" })
+	combo(self, "StripShape", "Strip Shape", 0, { "Block", "Underline", "Pill", "Hand Circle", "Cross Out", "Black Out", "Pen Loop", "Wavy Line", "Arrow", "Sparkles", "Burst Lines", "Whole Picture" })
 	check(self, "StripCut", "Cut the Text Out", 0)
 	slider(self, "StripDelay", "Strip Delay (seconds)", 0, 0, 3, { INP_MinAllowed = 0 })
 	slider(self, "StripTime", "Strip Speed (seconds)", 0.28, 0.05, 2, { INP_MinAllowed = 0.03 })
@@ -1824,6 +1893,35 @@ function Create()
 	self:EndControlNest()
 
 	-- the Edit page title fills these in with the length of the clip
+	self:BeginControlNest("Layout", "NestLayout", false, {})
+	slider(self, "FillW", "Fill the Picture Width", 0, 0, 1.3, { INP_MinAllowed = 0 })
+	slider(self, "FillH", "Tallest in Wide Video", 1, 0.1, 1.3, { INP_MinAllowed = 0.02 })
+	combo(self, "Pin", "Pin to the Edge", 0, { "Off", "Top Left", "Top", "Top Right", "Left", "Right", "Bottom Left", "Bottom", "Bottom Right" })
+	slider(self, "Margin", "Edge Margin", 0.06, 0, 0.3)
+	slider(self, "OffX", "Move Sideways", 0, -0.5, 0.5)
+	slider(self, "OffY", "Move Up", 0, -0.5, 0.5)
+	slider(self, "Delay", "Start Later (seconds)", 0, 0, 5, { INP_MinAllowed = 0 })
+	check(self, "Together", "Leave All Together", 0)
+	slider(self, "Ease", "Soft Start", 0, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1 })
+	slider(self, "MBlur", "Motion Blur", 0, 0, 2, { INP_MinAllowed = 0 })
+	slider(self, "RowFade", "Rows Fade Away", 0, 0, 1, { INP_MinAllowed = 0, INP_MaxAllowed = 1 })
+	check(self, "RowStay", "Rows Stay in Place", 0)
+	self:EndControlNest()
+
+	self:BeginControlNest("Split Letters", "NestSplit", false, {})
+	slider(self, "Split", "Split Open", 0, 0, 1.5, { INP_MinAllowed = 0 })
+	slider(self, "SplitAt", "Split Height", 0.5, 0, 1)
+	slider(self, "SplitShift", "Halves Slide Apart", 0, -1, 1)
+	slider(self, "SplitDelay", "Split Delay (seconds)", 0.5, 0, 3, { INP_MinAllowed = 0 })
+	slider(self, "SplitTime", "Split Speed (seconds)", 0.5, 0.05, 2, { INP_MinAllowed = 0.03 })
+	self:EndControlNest()
+
+	self:BeginControlNest("Lines and Shapes", "NestMarks", false, {})
+	combo(self, "Marks", "Draw", 0, MARKS)
+	slider(self, "MarkW", "Line Thickness", 0.25, 0.05, 2, { INP_MinAllowed = 0.01 })
+	slider(self, "MarkSize", "Shape Size", 0.3, 0.02, 1, { INP_MinAllowed = 0.001 })
+	self:EndControlNest()
+
 	self:BeginControlNest("Clip Timing", "NestClip", false, {})
 	slider(self, "ClipStart", "Clip Start", 0, 0, 1000)
 	slider(self, "ClipEnd", "Clip End", 0, 0, 1000)
@@ -1854,8 +1952,16 @@ local function readParams(self, req)
 	local c = In.Center:GetValue(req)
 	if H > W then p.size = p.size * v("TallBoost") end
 	p.keep, p.fullText = v("KeepIn") > 0.5, p.text
-	p.cx, p.cy = c.X, c.Y * (H * YAspect) / (W * XAspect)
-	p.animIn, p.animOut = ANIMS[floor(v("InAnim") + 0.5) + 1] or "None", ANIMS[floor(v("OutAnim") + 0.5) + 1] or "None"
+	-- moves are measured like text sizes, so a group of texts keeps its shape in every format
+	local unit = H > W and v("TallBoost") or 1
+	p.offX, p.offY = v("OffX") * unit, v("OffY") * unit
+	p.cx, p.cy = c.X + p.offX, c.Y * (H * YAspect) / (W * XAspect) + p.offY
+	p.fillH, p.together = v("FillH"), v("Together") > 0.5
+	p.fillW, p.pin, p.margin, p.ease, p.mblur = v("FillW"), floor(v("Pin") + 0.5), v("Margin"), v("Ease"), v("MBlur")
+	p.rowFade, p.rowStay = v("RowFade"), v("RowStay") > 0.5
+	p.split, p.splitAt = v("Split"), v("SplitAt")
+	p.marks = floor(v("Marks") + 0.5)
+	p.animIn, p.animOut = ANIMS[floor(v("InAnim") + 0.5) + 1] or "None", v("Together") < 0.5 and ANIMS[floor(v("OutAnim") + 0.5) + 1] or "None"
 	p.tin, p.tout = v("InTime"), v("OutTime")
 	p.by, p.order, p.orderOut = floor(v("By") + 0.5), floor(v("Order") + 0.5), floor(v("OrderOut") + 0.5)
 	p.dirIn, p.dirOut = floor(v("From") + 0.5), floor(v("To") + 0.5)
@@ -1885,8 +1991,13 @@ local function readParams(self, req)
 		a, b = 0, 119
 		pcall(function() local at = self.Comp:GetAttrs() a, b = at.COMPN_RenderStart or a, at.COMPN_RenderEnd or b end)
 	end
-	p.t = max(0, (req.Time - a) / p.fps)
-	p.dur = max((b - a + 1) / p.fps, 2 / p.fps)
+	p.t = max(0, (req.Time - a) / p.fps) - v("Delay")
+	p.dur = max((b - a + 1) / p.fps - v("Delay"), 2 / p.fps)
+	p.early = p.t < -1e-6
+	if p.early then p.t = 0 end
+	-- the whole title, paper included, fades out as one
+	p.leave = 1
+	if p.together then p.leave = 1 - smooth((p.t - (p.dur - 1 / p.fps - v("OutTime"))) / max(v("OutTime"), 0.02)) end
 
 	-- captions: when each word is said. Without given times, longer words get more of the clip.
 	if p.cap > 0 or p.pageWords > 0 then
@@ -1936,6 +2047,10 @@ end
 
 local function polygon(pts)
 	local sh = Shape()
+	-- every piece runs the same way round, so pieces that touch add up
+	local area = 0
+	for i, q in ipairs(pts) do local n = pts[i % #pts + 1] area = area + q[1] * n[2] - n[1] * q[2] end
+	if area < 0 then local r = {} for i = #pts, 1, -1 do r[#r + 1] = pts[i] end pts = r end
 	for i, q in ipairs(pts) do if i == 1 then sh:MoveTo(q[1], q[2]) else sh:LineTo(q[1], q[2]) end end
 	sh:Close()
 	return sh
@@ -2183,6 +2298,198 @@ local function blurred(self, req, img, px, W, H)
 	return out or img
 end
 
+-- letters that move fast smear in the direction they move
+local function smear(tfm, p, f)
+	local t = p.t
+	p.t = max(0, t - 0.5 / p.fps)
+	local ok, g = pcall(frame, tfm, p)
+	p.t = t
+	if not ok or #g.items ~= #f.items then return end
+	local function at(it)
+		if not it.m then return nil end
+		local m = it.post and mul(it.m, it.post) or it.m
+		return m[13] / m[16], m[14] / m[16]
+	end
+	for i, it in ipairs(f.items) do
+		local x, y = at(it)
+		local x0, y0 = at(g.items[i])
+		if x and x0 and it.cp == g.items[i].cp then
+			local k, most = p.mblur * 0.45, 1.2 * f.L.em
+			it.bx = it.bx + min(abs(x - x0) * k, most)
+			it.by = it.by + min(abs(y - y0) * k, most)
+		end
+	end
+end
+
+-- the word is cut across and its halves move apart
+local function halves(sh, y, em, p, v)
+	local e = outExpo(clamp((p.t - v("SplitDelay")) / max(v("SplitTime"), 0.03), 0, 1))
+	local D = p.dur - 1 / p.fps
+	if p.animOut ~= "None" then e = e * (1 - smooth((p.t - (D - p.tout)) / max(p.tout, 0.05))) end
+	if e <= 0 then return sh end
+	local g, x, out = p.split * em * e / 2, v("SplitShift") * em * e / 2, Shape()
+	for s = -1, 1, 2 do
+		local c = clipped(sh, { s > 0 and { -9, y, 9, 9 } or { -9, -9, 9, y } })
+		if c then out:AddShape(c:TransformOfShape(Matrix4(mMove(s * x, s * g)))) end
+	end
+	return out
+end
+
+-- thin lines, frames and simple shapes that hold a layout together
+local function drawMarks(p, L, thick, size, bare)
+	local W, H = 1, p.H / p.W
+	local Tin, Tout = p.animIn == "None" and 0 or p.tin, p.animOut == "None" and 0 or p.tout
+	local D = max(p.dur - 1 / p.fps, 1 / p.fps)
+	local q = Tin > 0 and clamp(p.t / Tin, 0, 1) or 1
+	if p.ease > 0 then q = q + ((q < 0.5 and 4 * q * q * q or 1 - (2 - 2 * q) ^ 3 / 2) - q) * p.ease end
+	local e = Tin > 0 and outExpo(q) or 1
+	local a = Tin > 0 and clamp(q * 4, 0, 1) or 1
+	if Tout > 0 then a = a * (1 - smooth((p.t - (D - Tout)) / Tout)) end
+	a = a * p.leave
+	if a <= 0.004 then return nil end
+	local base = min(p.W, p.H) / p.W
+	local w = thick * 0.012 * base
+	local mx, my = margins(p)
+	local x0, x1, y0, y1 = mx, 1 - mx, my, H - my
+	local r = size * base
+	local out = Shape()
+	local function line(ax, ay, bx, by, k)
+		local dx, dy = bx - ax, by - ay
+		local l = math.sqrt(dx * dx + dy * dy)
+		if l < 1e-7 then return end
+		local nx, ny = -dy / l * (k or w) / 2, dx / l * (k or w) / 2
+		out:AddShape(polygon({ { ax + nx, ay + ny }, { bx + nx, by + ny }, { bx - nx, by - ny }, { ax - nx, ay - ny } }))
+	end
+	local function ring(cx, cy, rx, ry, k, from, open)
+		local A, B, N = {}, {}, max(2, ceil(96 * open))
+		for i = 0, N do
+			local g = from + i / N * open * 2 * pi
+			local c, s = cos(g), sin(g)
+			A[#A + 1] = { cx + (rx + k / 2) * c, cy + (ry + k / 2) * s }
+			B[#B + 1] = { cx + (rx - k / 2) * c, cy + (ry - k / 2) * s }
+		end
+		for i = #B, 1, -1 do A[#A + 1] = B[i] end
+		out:AddShape(polygon(A))
+	end
+	local function disc(cx, cy, rx, ry, from, to)
+		local A = {}
+		for i = 0, 72 do local g = (from or 0) + ((to or 2 * pi) - (from or 0)) * i / 72 A[#A + 1] = { cx + rx * cos(g), cy + ry * sin(g) } end
+		out:AddShape(polygon(A))
+	end
+	local cx, cy = p.cx, p.cy
+	local k = p.marks
+	local arm = 0.055 * base
+	if k == 1 or k == 16 then
+		local g = arm * e
+		for _, c in ipairs({ { x0, y0, 1, 1 }, { x1, y0, -1, 1 }, { x0, y1, 1, -1 }, { x1, y1, -1, -1 } }) do
+			line(c[1] - c[3] * w / 2, c[2], c[1] + c[3] * g, c[2]) line(c[1], c[2], c[1], c[2] + c[4] * g)
+		end
+		if k == 16 then line(0.5 - g * 0.5, H / 2, 0.5 + g * 0.5, H / 2) line(0.5, H / 2 - g * 0.5, 0.5, H / 2 + g * 0.5) end
+	elseif k == 2 then
+		local g = arm * 0.42 * e
+		for _, x in ipairs({ x0, x1 }) do for _, y in ipairs({ y0, y1 }) do line(x - g, y, x + g, y) line(x, y - g, x, y + g) end end
+	elseif k == 3 then
+		-- one line that runs all the way around
+		local pts, len = { { x0, y1 }, { x1, y1 }, { x1, y0 }, { x0, y0 }, { x0, y1 } }, 0
+		local total = 2 * (x1 - x0 + y1 - y0) * e
+		for i = 1, 4 do
+			local A, B = pts[i], pts[i + 1]
+			local l = abs(B[1] - A[1]) + abs(B[2] - A[2])
+			local u = clamp((total - len) / l, 0, 1)
+			local ox, oy = (B[1] > A[1] and 1 or B[1] < A[1] and -1 or 0) * w / 2, (B[2] > A[2] and 1 or B[2] < A[2] and -1 or 0) * w / 2
+			if u > 0 then line(A[1] - ox, A[2] - oy, A[1] + (B[1] - A[1]) * u + ox, A[2] + (B[2] - A[2]) * u + oy) end
+			len = len + l
+		end
+	elseif k == 4 then
+		line(x0, y1, x0 + (x1 - x0) * e, y1) line(x1, y0, x1 - (x1 - x0) * e, y0)
+	elseif k == 5 then
+		for i = 0, 3 do local x = x0 + (x1 - x0) * i / 3 line(x, H / 2 - H / 2 * e, x, H / 2 + H / 2 * e) end
+		local n = H > 1 and 5 or 3
+		for i = 0, n do local y = y0 + (y1 - y0) * i / n line(0.5 - 0.5 * e, y, 0.5 + 0.5 * e, y) end
+	elseif k == 6 then line(cx - r * e, cy, cx + r * e, cy)
+	elseif k == 7 then line(cx, cy - r * e, cx, cy + r * e)
+	elseif k == 8 then disc(cx, cy, r * e, r * e)
+	elseif k == 9 then ring(cx, cy, r, r, w, pi / 2, e)
+	elseif k == 10 or k == 11 or k == 12 then
+		local px, py = (k == 10 and 0.62 or 0.3) * L.em, (k == 10 and 0.42 or 0.26) * L.em
+		local ax, bx, ay, by = L.x0 - px, L.x1 + px, L.y0 - py, L.y1 + py
+		if k == 10 then ring((ax + bx) / 2, (ay + by) / 2, (bx - ax) / 2, (by - ay) / 2, w, 2.4, e)
+		else
+			local ex, ey = ax + (bx - ax) * e, by - (by - ay) * e
+			line(ax - w / 2, by, ex + w / 2, by) line(ax - w / 2, ey, ex + w / 2, ey) line(ax, by, ax, ey) line(ex, by, ex, ey)
+			if k == 12 then
+				local h = 0.011 * base
+				for _, c in ipairs({ { ax, by }, { ex, by }, { ax, ey }, { ex, ey } }) do line(c[1] - h, c[2], c[1] + h, c[2], 2 * h) end
+				-- the pointer that drags the corner
+				local s, x, y = 0.05 * base, ex + 0.008 * base, ey - 0.006 * base
+				local A = {}
+				for _, c in ipairs({ { 0, 0 }, { 0, -1 }, { 0.24, -0.78 }, { 0.4, -1.12 }, { 0.56, -1.04 }, { 0.41, -0.72 }, { 0.73, -0.7 } }) do A[#A + 1] = { x + c[1] * s, y + c[2] * s } end
+				out:AddShape(polygon(A))
+			end
+		end
+	elseif k == 13 then
+		for i = -1, 1 do local g = clamp(e * 2 - (i + 1) * 0.4, 0, 1) if g > 0 then line(cx + i * r * 0.55 - r * 0.25, cy - r / 2, cx + i * r * 0.55 - r * 0.25 + r * 0.5 * g, cy - r / 2 + r * g, w * 3) end end
+	elseif k == 14 then
+		for i = -2, 2 do local g = outBack(clamp(q * 2 - (i + 2) * 0.22, 0, 1)) if g > 0.01 then disc(cx + i * r * 0.5, cy, r * 0.16 * g, r * 0.16 * g) end end
+	elseif k == 15 then
+		-- a walked route, drawn from start to finish
+		local pts, N = {}, 60
+		for i = 0, N do
+			local u = i / N
+			local x = (hash(floor(u * 11), 3, p.seed) * (1 - (u * 11) % 1) + hash(floor(u * 11) + 1, 3, p.seed) * ((u * 11) % 1) - 0.5) * 1.3 * sin(u * pi) + (0.5 - u) * 0.5
+			pts[#pts + 1] = { cx + x * r, cy + (u - 0.5) * 2 * r + (hash(i, 8, p.seed) - 0.5) * 0.035 * r }
+		end
+		local run, last = {}, 1 + N * (Tin > 0 and q or 1)
+		for i = 2, N + 1 do
+			if last > i - 1 then
+				local u, A, B = min(last - i + 1, 1), pts[i - 1], pts[i]
+				if i == 2 then
+					local l = max(math.sqrt((B[1] - A[1]) ^ 2 + (B[2] - A[2]) ^ 2), 1e-6)
+					run[1] = { A[1] + (B[1] - A[1]) * min(3 * w / l, 0.9), A[2] + (B[2] - A[2]) * min(3 * w / l, 0.9) }
+				end
+				run[#run + 1] = { A[1] + (B[1] - A[1]) * u, A[2] + (B[2] - A[2]) * u }
+			end
+		end
+		local L1, R1 = {}, {}
+		for i, c in ipairs(run) do
+			local P, Q = run[max(i - 1, 1)], run[min(i + 1, #run)]
+			local dx, dy = Q[1] - P[1], Q[2] - P[2]
+			local l = max(math.sqrt(dx * dx + dy * dy), 1e-7)
+			L1[#L1 + 1] = { c[1] - dy / l * w / 2, c[2] + dx / l * w / 2 }
+			R1[#R1 + 1] = { c[1] + dy / l * w / 2, c[2] - dx / l * w / 2 }
+		end
+		if #run > 1 then for i = #R1, 1, -1 do L1[#L1 + 1] = R1[i] end out:AddShape(polygon(L1)) end
+		disc(pts[1][1], pts[1][2], 3 * w, 3 * w)
+		if last >= N then ring(pts[N + 1][1], pts[N + 1][2], 3.4 * w, 3.4 * w, w, 0, 1) end
+	elseif k == 17 then
+		-- map contours
+		for i = 1, 9 do
+			local A, B = {}, {}
+			local rad = r * (0.18 + 0.2 * i) * (0.85 + 0.15 * e)
+			for j = 0, 119 do
+				local g = j / 120 * 2 * pi
+				local d = 1 + 0.16 * sin(g * 2 + i * 0.35 + p.seed) + 0.09 * sin(g * 3 - i * 0.5) + 0.045 * sin(g * 5 + i * 0.9 + p.t * 0.4)
+				A[#A + 1] = { cx + (rad * d + w / 2) * cos(g), cy + (rad * d + w / 2) * sin(g) }
+				B[#B + 1] = { cx + (rad * d - w / 2) * cos(g), cy + (rad * d - w / 2) * sin(g) }
+			end
+			local n = floor(120 * clamp(e * 1.6 - i * 0.06, 0, 1))
+			for j = 1, n do local z = j % 120 + 1 out:AddShape(polygon({ A[j], A[z], B[z], B[j] })) end
+		end
+	elseif k == 18 then
+		local c = r / 4
+		for i = 0, 7 do for j = 0, 2 do if (i + j) % 2 == 0 and i / 8 < e then line(cx - r + i * c, cy + (j - 1) * c, cx - r + (i + 1) * c, cy + (j - 1) * c, c) end end end
+	elseif k == 19 then disc(cx, cy - r * (1 - e), r, r * e, 0, pi)
+	elseif k == 20 then
+		disc(cx, cy, r * 0.42 * e, r * 0.42 * e)
+		for i = 0, 15 do
+			local g = i / 16 * 2 * pi + p.t * 0.12
+			local l0, l1 = r * 0.56, r * (0.56 + (i % 2 == 0 and 0.44 or 0.28) * e)
+			line(cx + cos(g) * l0, cy + sin(g) * l0, cx + cos(g) * l1, cy + sin(g) * l1, r * 0.07)
+		end
+	end
+	return out, a
+end
+
 function Process(req)
 	Width, Height = floor(Width / Scale + 0.5), floor(Height / Scale + 0.5)
 	Scale = 1
@@ -2195,7 +2502,8 @@ function Process(req)
 	local font = (p.font and p.font ~= "") and p.font or "Helvetica Neue"
 	local style = (p.style and p.style ~= "") and p.style or "Bold"
 	local tfm = openFont(font, style)
-	if p.text == "" or p.size <= 0 or not tfm then OutImage:Set(req, out) return end
+	if p.text == "" and p.marks > 0 then p.text = " " end
+	if p.text == "" or p.size <= 0 or not tfm or p.early then OutImage:Set(req, out) return end
 	-- key words and small words can have a font of their own
 	local function other(id)
 		local f2, s2 = v(id .. "Font") or "", v(id .. "Style") or ""
@@ -2206,7 +2514,10 @@ function Process(req)
 
 	local f = frame(tfm, p)
 	local L = f.L
-	if #f.items == 0 and not (f.strips and #f.strips > 0) and not f.rows then OutImage:Set(req, out) return end
+	local bare = #L.letters == 0
+	if bare then L.x0, L.x1, L.y0, L.y1, L.mx, L.my = 0, 1, 0, H / W, p.cx, p.cy end
+	if p.mblur > 0 then smear(tfm, p, f) end
+	if #f.items == 0 and p.marks == 0 and not (f.strips and #f.strips > 0) and not f.rows then OutImage:Set(req, out) return end
 
 	-- everything that sits behind the text: paper strips and running rows
 	local stripImg, rowImg
@@ -2214,7 +2525,7 @@ function Process(req)
 		stripImg = newImage(self, W, H) stripImg:Fill(Pixel({ R = 0, G = 0, B = 0, A = 0 }))
 		for _, b in ipairs(f.strips) do
 			local list = {}
-			if p.stripTear > 0.15 and p.stripShape == 0 then list[1] = { shape = stripShape(b, p.stripTear, 0.05 * min(p.stripTear * 1.6, 1), b.seed + 50), a = 1, bx = 0, by = 0, ink = 0, dis = b.alt, mix = 1 } end
+			if p.stripTear > 0.15 and b.kind == 0 then list[1] = { shape = stripShape(b, p.stripTear, 0.05 * min(p.stripTear * 1.6, 1), b.seed + 50), a = 1, bx = 0, by = 0, ink = 0, dis = b.alt, mix = 1 } end
 			list[#list + 1] = { shape = stripShape(b, p.stripTear, 0, b.seed), a = 1, bx = 0, by = 0, ink = 0, dis = b.alt, mix = 0 }
 			drawLetters(stripImg, list, W, function(it) return it.a end, function(it) return it.mix end)
 		end
@@ -2226,14 +2537,16 @@ function Process(req)
 			local sh = c.f:GetCharacterShape(c.cp, false)
 			if sh then one:AddShape(sh:TransformOfShape(Matrix4(mul(mScale(c.k * c.s * c.wx, c.k * c.s * p.tall), mMove(c.x, c.y))))) end
 		end
-		local all = Shape()
+		-- rows that are equally strong are drawn together
+		local by, list = {}, {}
 		for _, r in ipairs(f.rows) do
 			local m = mMove(r.x, r.y)
 			if r.move then m = mul(m, r.move) end
-			all:AddShape(one:TransformOfShape(Matrix4(m)))
+			if not by[r.a] then by[r.a] = { shape = Shape(), a = r.a, bx = 0, by = 0, ink = 0, dis = 0 } list[#list + 1] = by[r.a] end
+			by[r.a].shape:AddShape(one:TransformOfShape(Matrix4(m)))
 		end
-		if v("RowStyle") < 0.5 then all = all:OutlineOfShape(0.022 * L.em, "OLT_Solid", "OJT_Round", 8, "SWM_Normal", 8) end
-		drawLetters(rowImg, { { shape = all, a = f.rows[1].a, bx = 0, by = 0, ink = 0, dis = 0 } }, W, function(it) return it.a end)
+		if v("RowStyle") < 0.5 then for _, g in ipairs(list) do g.shape = g.shape:OutlineOfShape(0.022 * L.em, "OLT_Solid", "OJT_Round", 8, "SWM_Normal", 8) end end
+		drawLetters(rowImg, list, W, function(it) return it.a end)
 	end
 	local function finish(img)
 		if not stripImg and not rowImg then OutImage:Set(req, img) return end
@@ -2243,14 +2556,14 @@ function Process(req)
 		local node = DVIPComputeNode(req, "BackKernel", BackKernel, "BackParams", BackParams)
 		if node then
 			local px = L.em * W
-			local shade = stripImg and v("StripShade") or 0
+			local shade = stripImg and v("StripShade") * p.leave or 0
 			local soft = shade > 0 and blurred(self, req, stripImg, max(0.16 * px, 1), W, H) or none
 			local k = node:GetParamBlock(BackParams)
-			set(k.paper, v("PaperR"), v("PaperG"), v("PaperB"), v("StripOp"))
+			set(k.paper, v("PaperR"), v("PaperG"), v("PaperB"), v("StripOp") * p.leave)
 			set(k.paper2, v("PaperBR"), v("PaperBG"), v("PaperBB"), 1)
 			set(k.rim, 0.97, 0.95, 0.91, 1)
 			set(k.row, v("RowR"), v("RowG"), v("RowB"), v("RowOp"))
-			set(k.tex, v("StripTex"), max(0.5 * px, 4), p.seed + (p.boil > 0 and floor(p.t * p.boil) % 64 or 0) * 2.3, v("StripCut") > 0.5 and 2 or p.stripShape >= 3 and 1 or 0)
+			set(k.tex, v("StripTex"), max(0.5 * px, 4), p.seed + (p.boil > 0 and floor(p.t * p.boil) % 64 or 0) * 2.3, v("StripCut") > 0.5 and 2 or p.stripShape >= 3 and p.stripShape ~= 11 and 1 or 0)
 			set(k.shade, 0.03 * px, -0.05 * px, shade, 0)
 			k.size[0], k.size[1] = W, H
 			node:SetParamBlock(k)
@@ -2274,8 +2587,18 @@ function Process(req)
 	for _, it in ipairs(f.items) do
 		local sh = toShape(tfm, it)
 		if sh then sh = clipped(sh, it.clips) end
+		if sh and p.split > 0 and it.cutY then sh = halves(sh, it.cutY, L.em, p, v) end
 		if sh and it.post then sh = sh:TransformOfShape(Matrix4(it.post)) end
 		it.shape = sh
+	end
+
+	if p.marks > 0 then
+		local sh, a = drawMarks(p, L, v("MarkW"), v("MarkSize"), bare)
+		if sh then
+			if bare and p.angle ~= 0 then sh = sh:TransformOfShape(Matrix4(mul(mul(mMove(-p.cx, -p.cy), mRotZ(p.angle)), mMove(p.cx, p.cy)))) end
+			if f.move and not bare then sh = sh:TransformOfShape(Matrix4(f.move)) end
+			f.items[#f.items + 1] = { shape = sh, a = a, fill = 1, line = 0, bx = 0, by = 0, ink = 0, dis = 0 }
+		end
 	end
 
 	local fillImg = newImage(self, W, H) fillImg:Fill(Pixel({ R = 0, G = 0, B = 0, A = 0 }))

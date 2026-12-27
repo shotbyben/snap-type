@@ -1,7 +1,13 @@
 -- Runs SnapType.fuse with stand-ins for Fusion's drawing classes and writes every
 -- drawing step to a file. render.py turns the steps into pictures.
 local dir, jobs, outname = arg[1], arg[2], arg[3]
-dofile(outname .. ".glyphs.lua")
+-- fonts are read when a title asks for them
+FONTS = setmetatable({}, { __index = function(t, k)
+	local f = loadfile(os.getenv("SNAP_TMP") .. "/glyphs/" .. k:gsub("|", "_") .. ".lua")
+	local v = f and f() or false
+	rawset(t, k, v)
+	return v
+end })
 local OUT = io.open(outname, "w")
 local function J(v)
 	local t = type(v)
@@ -131,14 +137,24 @@ OUT:write(J({ controls = controls }), "\n")
 if jobs == "controls" then OUT:close() return end
 local list = dofile(jobs)
 for _, job in ipairs(list) do
-	for k, v in pairs(base) do values[k] = v end
-	for k, v in pairs(job.v or {}) do assert(values[k] ~= nil, "no control " .. k) values[k] = v end
-	values.ClipStart, values.ClipEnd = 0, (job.len or 60) - 1
+	-- a title is one text, or several on top of each other
+	local layers = {}
+	for i, set in ipairs(job.layers or { job.v or {} }) do
+		layers[i] = {}
+		for k, v in pairs(base) do layers[i][k] = v end
+		for k, v in pairs(set) do assert(base[k] ~= nil, "no control " .. k) layers[i][k] = v end
+		layers[i].ClipStart, layers[i].ClipEnd = 0, (job.len or 60) - 1
+	end
 	for _, t in ipairs(job.frames) do
-		steps, nimg, dims = {}, 0, {}
-		Width, Height, Scale, XAspect, YAspect = job.w or 640, job.h or 360, 1, 1, 1
-		Process({ Time = t })
-		OUT:write(J({ job = job.id, t = t, w = Width, h = Height, steps = steps, dims = dims, out = sentImage }), "\n")
+		local made = {}
+		for i, set in ipairs(layers) do
+			for k, v in pairs(set) do values[k] = v end
+			steps, nimg, dims = {}, 0, {}
+			Width, Height, Scale, XAspect, YAspect = job.w or 640, job.h or 360, 1, 1, 1
+			Process({ Time = t })
+			made[i] = { steps = steps, dims = dims, out = sentImage }
+		end
+		OUT:write(J({ job = job.id, t = t, w = Width, h = Height, layers = made, fade = job.fade and job.fade > 0 and math.max(0, math.min(1, ((job.len or 60) - 1 - t) / (job.fade * 24))) or 1 }), "\n")
 	end
 end
 OUT:close()
