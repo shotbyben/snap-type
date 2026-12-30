@@ -98,16 +98,26 @@ def layer(d):
     assert np.isfinite(o).all(), (d['job'], d['t'])
     return o
 PHOTOS = {}
+def part(name): p = name.split(':'); return p + ['0', '.5'][len(p) - 1:]
 def photo(name, w, h, t):
-    """a picture from SNAP_PHOTOS that drifts slowly, like handheld video. name = file[:darker 0..1]"""
-    file, _, dark = name.partition(':')
+    """a picture from SNAP_PHOTOS that drifts slowly, like handheld video. name = file[:darker 0..1[:side 0..1]]"""
+    if name.startswith('video:'): return clip(name, w, h, t)
+    file, dark, side = part(name)
     if not os.path.exists(os.path.join(os.environ.get('SNAP_PHOTOS', ''), file + '.jpg')):  # the sample photos are not in the repository
         return np.broadcast_to(np.linspace((120, 118, 124), (52, 50, 58), h, dtype=np.float32)[:, None], (h, w, 3)) * (1 - float(dark or 0))
     if file not in PHOTOS: PHOTOS[file] = Image.open(os.path.join(os.environ['SNAP_PHOTOS'], file + '.jpg')).convert('RGB')
     p = PHOTOS[file]; k = min(p.width / w, p.height / h) / (1.04 + t * .0009)
-    x, y = p.width / 2 + p.width * .008 * math.sin(t * .021), p.height / 2 + p.height * .004 * math.sin(t * .034 + 1)
+    x = w * k / 2 + (p.width - w * k) * float(side) + min(p.width * .008, (p.width - w * k) / 2) * math.sin(t * .021) * (1 if side == '.5' else 0)
+    y = p.height / 2 + p.height * .004 * math.sin(t * .034 + 1)
     a = np.asarray(p.resize((w, h), Image.BILINEAR, (x - w * k / 2, y - h * k / 2, x + w * k / 2, y + h * k / 2)), np.float32)
     return a * (1 - float(dark or 0))
+def clip(name, w, h, t):
+    """frames of a real clip: video:NAME[:darker[:side 0..1]], pictures in SNAP_PHOTOS/video/NAME/0001.jpg"""
+    file, dark, side = part(name[6:])
+    p = os.path.join(os.environ.get('SNAP_PHOTOS', ''), 'video', file, '%04d.jpg' % (t + 1))
+    if not os.path.exists(p): return photo('none:' + dark, w, h, t)
+    p = Image.open(p); k = min(p.width / w, p.height / h); x, y = (p.width - w * k) * float(side), (p.height - h * k)  # the bottom of the clip stays in view
+    return np.asarray(p.resize((w, h), Image.BILINEAR, (x, y, x + w * k, y + h * k)), np.float32) * (1 - float(dark or 0))
 def over(o, bg, t=0):
     if isinstance(bg, str): bg = photo(bg, o.shape[1], o.shape[0], t)
     bg = np.array(bg, np.float32) / 255

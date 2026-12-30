@@ -1796,7 +1796,7 @@ function Create()
 
 	self:BeginControlNest("Paper Strips", "NestStrip", false, {})
 	combo(self, "Strip", "Strips", 0, { "Off", "Behind Lines", "Behind Words", "Behind Everything", "Key Words", "Small Words" })
-	combo(self, "StripShape", "Strip Shape", 0, { "Block", "Underline", "Pill", "Hand Circle", "Cross Out", "Black Out", "Pen Loop", "Wavy Line", "Arrow", "Sparkles", "Burst Lines", "Whole Picture" })
+	combo(self, "StripShape", "Strip Shape", 0, { "Block", "Underline", "Pill", "Hand Circle", "Cross Out", "Black Out", "Pen Loop", "Wavy Line", "Arrow", "Sparkles", "Burst Lines", "Whole Picture", "Popping Sparks", "Orbit" })
 	check(self, "StripCut", "Cut the Text Out", 0)
 	slider(self, "StripDelay", "Strip Delay (seconds)", 0, 0, 3, { INP_MinAllowed = 0 })
 	slider(self, "StripTime", "Strip Speed (seconds)", 0.28, 0.05, 2, { INP_MinAllowed = 0.03 })
@@ -2137,6 +2137,48 @@ local function doodle(b, seed)
 				sh:AddShape(polygon(pts):TransformOfShape(Matrix4(b.m)))
 			end
 		end
+	elseif b.kind == 12 then
+		-- one spark after the other: a star swells, turns and bursts into short lines
+		for i = 0, 2 do
+			local beat = b.t * 1.05 - i * 0.36
+			local round = floor(beat)
+			local q = beat - round
+			if beat > 0 and open > 0 then
+				local a = (hash(round, i, seed) + round * 0.38 + i / 3) * 2 * pi
+				local x, y = cx + cos(a) * w * 0.47, cy + sin(a) * h * 0.4
+				local big = (i == 0 and 0.42 or i == 1 and 0.3 or 0.22) * e
+				local s = big * (q < 0.24 and outBack(q / 0.24) or 1 - smooth(clamp((q - 0.24) / 0.14, 0, 1)))
+				if s > 0.02 * e then
+					local pts, turn = {}, (q - 0.2) * 1.6
+					for k = 0, 39 do
+						local c, d = cos(k / 40 * 2 * pi), sin(k / 40 * 2 * pi)
+						local l = s * (abs(c) ^ 0.5 + abs(d) ^ 0.5) ^ (-1 / 0.5)
+						pts[#pts + 1] = { x + l * (c * cos(turn) - d * sin(turn)), y + l * (c * sin(turn) + d * cos(turn)) }
+					end
+					sh:AddShape(polygon(pts):TransformOfShape(Matrix4(b.m)))
+				end
+				local fly = clamp((q - 0.3) / 0.42, 0, 1)
+				if fly > 0 and fly < 1 then
+					local out, back = 1 - (1 - fly) ^ 3, fly * fly
+					for k = 0, 5 do
+						local c = (k + 0.3) / 6 * 2 * pi
+						local r0, r1 = big * (0.35 + 1.25 * back + 0.35 * out), big * (0.35 + 1.35 * out)
+						if r1 - r0 > 0.03 * big then penLine(sh, { { x + cos(c) * r0, y + sin(c) * r0 }, { x + cos(c) * (r0 + r1) / 2, y + sin(c) * (r0 + r1) / 2 }, { x + cos(c) * r1, y + sin(c) * r1 } }, 0.24 * big, 1, b.m) end
+					end
+				end
+			end
+		end
+	elseif b.kind == 13 then
+		-- a flat pen ring that swings around the lower half of the word and ends a little past its start
+		local pts = {}
+		for i = 0, 90 do
+			local q = i / 90
+			local a = 1.15 - q * 2 * pi * 1.1
+			local r = 0.98 + 0.07 * q
+			local x, y = side * w * 0.6 * r * cos(a), h * 0.5 * r * sin(a)
+			pts[#pts + 1] = { cx + x, cy - 0.14 * h + y + x * 0.07 * side }
+		end
+		penLine(sh, pts, 0.09 * e, open, b.m)
 	else
 		-- short lines that shoot out from the corners
 		for s = -1, 1, 2 do

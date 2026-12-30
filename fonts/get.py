@@ -11,7 +11,8 @@ Abril Fatface|Bodoni Moda:wght@900|Bodoni Moda:ital,wght@1,900|Gloock|Instrument
 Marcellus|Cinzel:wght@500|Viaoda Libre|Bellefair|Federo|Shrikhand|Caprasimo|Chango|Chicle|Spicy Rice|Gasoek One|Special Elite|Libre Barcode 39 Text
 Six Caps|League Gothic|Sofia Sans Extra Condensed:wght@900|Antonio:wght@700|Archivo:wdth,wght@125,900|Archivo Black|Syne:wght@800|Dela Gothic One|Climate Crisis
 Hanken Grotesk:wght@800|Instrument Sans:wght@600|Geist Mono:wght@500|Rajdhani:wght@700|Chakra Petch:wght@600|Secular One|Noto Serif Hebrew:wdth,wght@62.5,900|Noto Sans Hebrew:wdth,wght@62.5,900
-Frank Ruhl Libre:wght@700|JetBrains Mono:wght@700|Karantina:wght@700|Suez One|Rubik:wght@700|Rubik:wght@900'''.replace('\n', '|').split('|')
+Frank Ruhl Libre:wght@700|JetBrains Mono:wght@700|Karantina:wght@700|Suez One|Rubik:wght@700|Rubik:wght@900
+Hanken Grotesk:wght@900|Inter Tight:wght@600|Inter Tight:ital,wght@1,800|Pirata One|UnifrakturCook:wght@700|Grenze Gotisch:wght@800|Gaegu:wght@700|Just Me Again Down Here|Sedgwick Ave Display|Unbounded:wght@800|Rethink Sans:wght@800|Archivo:wdth,wght@100,600|Archivo:wdth,wght@125,700|IBM Plex Mono:wght@500|Cormorant Garamond:wght@400|Cormorant Garamond:ital,wght@1,400|Antonio:wght@200|Heebo:wght@900|Heebo:wght@600|Bagel Fat One|Titan One'''.replace('\n', '|').split('|')
 
 def fetch(url):
     # an old browser is given plain .ttf files

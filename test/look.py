@@ -4,10 +4,11 @@ import argparse, importlib, os, subprocess, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import build, render, styles
 from PIL import Image, ImageDraw
-SIZE = {'tall': (432, 768), 'wide': (768, 432)}
+SIZE = {'tall': (540, 960), 'wide': (1280, 720)} if os.environ.get('SNAP_BIG') else {'tall': (432, 768), 'wide': (768, 432)}
+if os.environ.get('SNAP_WIDE'): SIZE['wide'] = tuple(int(x) for x in os.environ['SNAP_WIDE'].split('x'))
 def slug(n): return ''.join(c if c.isalnum() else '-' for c in n.lower()).replace('--', '-').strip('-')
 def table(d): return '{ ' + ', '.join('%s = %s' % (k, build.lua(v)) for k, v in d.items()) + ' }'
-def back(b): return b[6:] if b.startswith('photo:') else tuple(int(b[i:i + 2], 16) for i in (0, 2, 4))
+def back(b): return b[6:] if b.startswith('photo:') else b if b.startswith('video:') else tuple(int(b[i:i + 2], 16) for i in (0, 2, 4))
 def jobs(L, frames, shapes, path, size=SIZE):
     with open(path, 'w') as f:
         f.write('return {\n')

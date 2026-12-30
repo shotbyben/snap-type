@@ -1,6 +1,6 @@
 # Snap Type
 
-Designed text animations for DaVinci Resolve: 55 ready titles and one plain title with every control.
+Designed text animations for DaVinci Resolve: 82 ready titles and one plain title with every control.
 Each title is a small layout of several texts, lines and shapes that move together. English and Hebrew.
 
 In Resolve: **Workspace > Scripts > Snap Type Gallery** shows every style moving, sorted by the kind of video. Pick one, type the words, add it at the playhead.

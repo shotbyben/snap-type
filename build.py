@@ -20,7 +20,7 @@ HOST = 'Letters'
 # the plain title with every control; the designed titles are in styles/
 PLAIN = 'Snap Type'
 PLAIN_VALUES = {'StyledText': 'Your Text', 'Font': 'Hanken Grotesk', 'Style': 'ExtraBold', 'Size': 0.12, 'LetterSpace': -0.03}
-SHORT = {'Talking videos': 'Talking', 'Clients and brands': 'Clients', 'Travel and film': 'Travel', 'Money and crypto': 'Money',
+SHORT = {'Creator': 'Creator', 'Studio': 'Studio', 'Talking videos': 'Talking', 'Clients and brands': 'Clients', 'Travel and film': 'Travel', 'Money and crypto': 'Money',
     'News and politics': 'News', 'Sport and street': 'Sport', 'Hand made': 'Hand made'}
 def groups(L):
     """group -> the short name in front of its titles; a group of your own keeps its name"""
