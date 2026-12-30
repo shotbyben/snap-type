@@ -22,7 +22,7 @@ def main():
         f.write('return {\nfps = %d, frames = %d,\ndefaults = %s,\nstyles = {\n' % (24 / STEP, LEN // STEP, table(defaults)))
         for n in names:
             layers = L[n]['layers']
-            texts = ['{ n = %d, label = %s, example = %s }' % (i, q(l['label']), q(l['StyledText'])) for i, l in enumerate(layers, 1) if l['StyledText']]
+            texts = ['{ n = %d, label = %s, example = %s }' % (i, q(l['label']), q(l['StyledText'])) for i, l in enumerate(layers, 1) if l['StyledText'] and not l.get('follow')]
             # only a style made of one text can be given to a title that is already there
             values = ', values = ' + table({k: v for k, v in build.bare(layers[0], 0).items() if k not in keep}) if len(layers) == 1 else ''
             f.write('{ name = %s, title = %s, file = %s, about = %s, texts = { %s }%s },\n' % (q(n), q(n.split(' - ')[-1]), q(look.slug(n)), q(L[n]['about']), ', '.join(texts), values))

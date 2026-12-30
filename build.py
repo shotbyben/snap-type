@@ -115,7 +115,7 @@ ALWAYS = ['Font', 'Style', 'Size', 'ColorR', 'ColorG', 'ColorB']
 MOTION = ['OffX', 'OffY', 'InAnim', 'InTime', 'Delay']
 def shown(l):
     """the controls of one layer that the title offers; the rest stay inside the Fusion page"""
-    ids = list(ALWAYS) if l.get('StyledText') else ALWAYS[3:] + ['MarkW', 'MarkSize']
+    ids = list(ALWAYS) if l.get('StyledText') and not l.get('follow') else ALWAYS[3:] + ['MarkW', 'MarkSize']
     rgb = lambda k: [k + c for c in 'RGB']
     if '*' in l.get('StyledText', ''): ids += rgb('Acc') + ['AccSize']
     if '~' in l.get('StyledText', ''): ids += ['SmallSize'] + (rgb('Small') if l.get('SmallTint') else [])
@@ -127,7 +127,7 @@ def shown(l):
     return ids + [i for i in l.get('show', []) if i not in ids] + MOTION
 def bare(l, fade):
     """the values of one layer. When the whole title fades as one picture, its texts do not leave on their own"""
-    v = {k: x for k, x in l.items() if k not in ('label', 'show')}
+    v = {k: x for k, x in l.items() if k not in ('label', 'show', 'follow')}
     return dict(v, Together=0, OutAnim=0) if fade else v
 def layered(ctl, layers, name, fade=.35):
     C = {c['id']: c for c in ctl if 'id' in c}; T = lambda n: '\t' * n
@@ -135,7 +135,9 @@ def layered(ctl, layers, name, fade=.35):
     for n, l in enumerate(layers, 1):
         vals = bare(l, fade)
         assert set(vals) <= set(C), (name, set(vals) - set(C))
-        if vals.get('StyledText'):
+        lead = next((i for i, x in enumerate(layers, 1) if x['label'] == l['follow']), None) if l.get('follow') else None  # a drawing around another text copies its words, font and size
+        assert lead or not l.get('follow'), (name, l.get('follow'))
+        if vals.get('StyledText') and not lead:
             inst.append('T%dText = InstanceInput { SourceOp = "Text%d", Source = "StyledText", Name = %s, },' % (n, n, q(l['label'])))
         ids = shown(l); nums = [i for i in ids]
         labels.append('Nest%d = { LBLC_DropDownButton = true, LINKID_DataType = "Number", LBLC_NumInputs = %d, INP_Integer = false, INP_Passive = true, INP_External = false, INPID_InputControl = "LabelControl", INP_Default = 0, LINKS_Name = %s, },' % (n, len(nums), q(l['label'])))
@@ -149,8 +151,9 @@ def layered(ctl, layers, name, fade=.35):
             more.append('T%d%s = InstanceInput { %s, },' % (n, i, ', '.join(a)))
         text = {'StyledText': '', 'Font': 'Helvetica Neue', 'Style': 'Bold'}
         text.update({k: v for k, v in vals.items() if isinstance(v, str)})
-        inp = ['%s = Input { Value = %s, },' % (k, q(v)) for k, v in text.items()]
-        inp += ['%s = Input { Value = %s, },' % (k, num(v)) for k, v in vals.items() if not isinstance(v, (str, tuple, list)) and v != C[k]['def']]
+        f = lambda k: ' Expression = "Text%d.%s%s",' % (lead, k, '' if k == 'Size' else '.Value') if lead and k in ('StyledText', 'Font', 'Style', 'Size') else ''
+        inp = ['%s = Input { Value = %s,%s },' % (k, q(v), f(k)) for k, v in text.items()]
+        inp += ['%s = Input { Value = %s,%s },' % (k, num(v), f(k)) for k, v in vals.items() if not isinstance(v, (str, tuple, list)) and v != C[k]['def']]
         inp += ['%s = Input { Value = { %s, %s }, },' % (k, *map(num, v)) for k, v in vals.items() if isinstance(v, (tuple, list))]
         tools.append('''Text%d = Fuse.SnapType {
 					CtrlWZoom = false,
