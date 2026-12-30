@@ -36,7 +36,7 @@ def styles(A):
         note('1/2000   F4   ISO 100\nSONY A7 IV', SNOW, Pin=3, Align=2, Margin=.055, Delay=.9, label='Camera notes')], 'photo:filmer:.28', 62, G),
     'Fast Pass': S('A wide slanted word crosses the picture like a rider and stops dead, with its trail behind it. For action cuts.', [
         layer('Wide word', 'FULL SEND', 'Archivo Expanded', 'Black', SNOW, .12, KeepIn=1, LetterSpace=-.05, Slant=.24, By=3, InAnim=A['Speed Streak'], From=3, InTime=.55, MBlur=1.2, Center=(.5, .3), Rows=2, RowStay=1, RowFade=.75, RowGap=-.1, RowSpeed=0, **rgb('Row', MINT)),
-        note('KICKER 02  /  SWITCH BACK 7', MINT, Center=(.5, .3), OffY=.13, Delay=.6)], 'photo:ramp:.25', 55, G),
+        note('KICKER 02  /  SWITCH BACK 7', MINT, Center=(.5, .3), OffY=.2, Delay=.6)], 'photo:ramp:.25', 55, G),
     'Picture Inside': S('The film shows only through giant wide letters, then the title card holds. For intros and teasers.', [
         layer('Wide letters', 'DUSK', 'Archivo Expanded', 'Black', SNOW, .2, FillW=.92, FillH=.5, LetterSpace=-.05, Strip=3, StripShape=11, StripCut=1, StripTex=0, StripShade=0, StripTime=.05, **rgb('Paper', '050605'), **rgb('PaperB', '050605'), SlowZoom=.35, InAnim=A['None'], By=3),
         note('LAST LIGHT ON THE MOUNTAIN', SNOW, Pin=7, Margin=.06, Delay=.5)], 'photo:dusk', 60, G),
@@ -51,7 +51,7 @@ def styles(A):
         layer('Spoken text', 'you get\none run\nand *one*\n*frame*', 'Archivo Expanded', 'Bold', SNOW, .07, KeepIn=1, Align=0, Center=(.07, .26), LetterSpace=-.05, LineSpace=.76, By=1, CapMode=4, CapPop=.03, InAnim=A['Behind a Line'], InTime=.35, **rgb('Acc', MINT)),
         note('PHOTOGRAPHER', GREY, Align=0, Center=(.075, .26), OffY=.115, label='Who is talking')], 'photo:lift:.35:.45', 66, G),
     'Hebrew Studio': S('The wide card in Hebrew, with typewriter notes. For local clients and series.', [
-        layer('Chapter', '(פרק 02)', 'Heebo', 'SemiBold', GREY, .026, KeepIn=1, Align=2, By=2, InAnim=A['Soft Fade'], InTime=.7, Center=(.94, .3), OffY=.06),
-        layer('Big line', 'שעה לפני\nהשקיעה', 'Rubik', 'Black', WARM, .115, rise, KeepIn=1, By=2, Align=2, LineSpace=.76, LetterSpace=-.03, Center=(.94, .3), OffY=-.045, Delay=.15),
-        layer('Credit', 'צילום ובימוי', 'Heebo', 'SemiBold', MINT, .03, KeepIn=1, Align=2, By=2, InAnim=A['Soft Fade'], InTime=.7, Center=(.94, .3), OffY=-.175, Delay=.8)], 'photo:court:.42:.45', 62, G),
+        layer('Chapter', '(פרק 02)', 'Heebo', 'SemiBold', GREY, .026, KeepIn=1, Align=2, By=2, InAnim=A['Soft Fade'], InTime=.7, Center=(.94, .42), OffY=.06),
+        layer('Big line', 'שעה לפני\nהשקיעה', 'Rubik', 'Black', WARM, .115, rise, KeepIn=1, By=2, Align=2, LineSpace=.76, LetterSpace=-.03, Center=(.94, .42), OffY=-.045, Delay=.15),
+        layer('Credit', 'צילום ובימוי', 'Heebo', 'SemiBold', MINT, .03, KeepIn=1, Align=2, By=2, InAnim=A['Soft Fade'], InTime=.7, Center=(.94, .42), OffY=-.175, Delay=.8)], 'photo:court:.42:.45', 62, G),
     }

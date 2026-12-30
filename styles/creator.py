@@ -58,8 +58,8 @@ def styles(A):
         layer('Colored word', 'louder', FAT, FATS, WHITE, .17, top, fall, fat('ff4d2e', .2), GradOn=1, **rgb('GradA', 'ff2e6e'), **rgb('GradB', 'e8ff3a'), GradAngle=65, GradSpeed=.35, Grain=.35, Glow=.5, GlowR=.5, OffY=0),
         hand('TURN IT UP A BIT', SUN, .038, Delay=.8, OffY=-.098)], 'video:night:.3', 55, G),
     'Loose Words': S('Fat little words scattered over the picture, each landing on its own. For what is inside a video or a pack.', [
-        hand('WHAT I ACTUALLY PACK', WHITE, .036, OffY=.125),
-        big('film', WHITE, .085, w=.14, Delay=.3, OffX=-.12, OffY=.08),
+        hand('WHAT I ACTUALLY PACK', WHITE, .036, OffY=.128),
+        big('film', WHITE, .085, w=.14, Delay=.3, OffX=-.12, OffY=.066),
         big('wax', LIME, .085, w=.14, Delay=.55, OffX=.12, OffY=.05),
         big('snacks', WHITE, .085, w=.14, Delay=.8, OffX=-.08, OffY=-.025),
         big('luck', SUN, .085, w=.14, Delay=1.05, OffX=.13, OffY=-.075)], 'video:forest:.25:.78', 62, G),
@@ -69,10 +69,10 @@ def styles(A):
         small('3. post it today', LIME, .046, OffY=-.05, Delay=1.4, label='Step three')], 'video:bay:.25:.62', 72, G),
     'Hebrew Sticker': S('The fat word and the slanted line in Hebrew, right to left. For talking videos in Hebrew.', [
         layer('Small sentence', 'אף אחד לא מספר לכם', 'Heebo', 'SemiBold', WHITE, .038, top, talk, OffY=.088, LetterSpace=-.02),
-        ring('סודות', .165, 'Heebo', Delay=1.0, OffY=-.012),
-        layer('Fat word', 'סודות', 'Heebo', 'Black', SUN, .165, top, fall, dict(rgb('Stroke', SUN), StrokeW=.22, LetterSpace=-.03), Delay=.4, OffY=-.012),
-        layer('Slanted line', 'של עורכי וידאו', 'Heebo', 'Black', WHITE, .06, top, fall, LetterSpace=-.03, Slant=-.2, Delay=.7, OffY=-.078),
-        layer('Sparks', 'סודות', 'Heebo', 'Black', WHITE, .165, top, KeepIn=1, FillOp=0, By=3, InAnim=A['None'], Delay=.5, OffY=-.012, **pen(WHITE, 12, StripPad=.1))], 'video:sea2:.08:.6', 50, G),
+        ring('סודות', .165, 'Rubik', Delay=1.0, OffY=-.012),
+        layer('Fat word', 'סודות', 'Rubik', 'Black', SUN, .165, top, fall, dict(rgb('Stroke', SUN), StrokeW=.22, LetterSpace=-.03), Delay=.4, OffY=-.012),
+        layer('Slanted line', 'של עורכי וידאו', 'Rubik', 'Black', WHITE, .06, top, fall, LetterSpace=-.03, Slant=-.2, Delay=.7, OffY=-.078),
+        layer('Sparks', 'סודות', 'Rubik', 'Black', WHITE, .165, top, KeepIn=1, FillOp=0, By=3, InAnim=A['None'], Delay=.5, OffY=-.012, **pen(WHITE, 12, StripPad=.1))], 'video:sea2:.08:.6', 50, G),
     'Quiet Captions': S('Small clean captions low in the picture, a few words at a time, with a soft blur between them. For any talking video.', [
         layer('Spoken text', 'the light was gone in ten *minutes* so we ran down the hill and *kept* filming', 'Inter Tight', 'SemiBold', WHITE, .042, Center=(.5, .3), KeepIn=1, LetterSpace=-.045, By=1, PageWords=4, CapMode=4, CapPop=.03, InAnim=A['Into Focus'], InTime=.3, ShOp=.4, ShSoft=.7, ShDist=.02, **rgb('Acc', SUN))], 'video:hike:0:.45', 50, G),
     'Number Hit': S('A huge slanted number with a thin colored line across its foot. For results, prices and counts.', [
